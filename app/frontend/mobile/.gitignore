@@ -1,0 +1,9 @@
+node_modules/
+.expo/
+dist/
+web-build/
+*.log
+.review/
+.playwright-cli/
+android/
+ios/

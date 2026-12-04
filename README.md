@@ -1,0 +1,64 @@
+# InfraGuard
+
+InfraGuard Terrain is an offline field inspection app. The first version includes sample missions, equipment checklists, annotated photos, GPS readings, and a simulated submission workflow. The mobile app runs independently of the Spring Boot backend.
+
+## Project layout
+
+| Folder | Contents |
+| --- | --- |
+| [Mobile app](app/frontend/mobile) | Expo and React Native app, assets, and tests |
+| [Backend](app/backend) | Spring Boot project and local PostgreSQL scripts |
+| [Conception](Conception) | Design diagrams |
+| [Documentation](Documentation) | Project requirements |
+
+## Run on an iPhone
+
+Install Node.js 24 and Expo Go, then run these commands from the repository root.
+
+```powershell
+Set-Location app/frontend/mobile
+npm ci
+npm run start -- --go --lan
+```
+
+Connect the computer and iPhone to the same Wi-Fi network. Sign in to Expo Go and use `npx expo login` in the mobile folder if you also need to sign in on the computer. Use the same account on both devices. Scan the QR code with the iPhone Camera app and allow Expo Go to access the local network if prompted. See the [mobile README](app/frontend/mobile/README.md) for browser, native build, and test commands.
+
+## Local backend setup on Windows
+
+The project targets Java 21. An installed JDK 21 or newer can build it; Maven 3.10.1 is provided by the wrapper.
+
+From the repository root in PowerShell, open the backend and check your Java version. Set `JAVA_HOME` to your installed JDK directory if needed.
+
+```powershell
+Set-Location app/backend
+.\mvnw.cmd -v
+```
+
+InfraGuard uses its own PostgreSQL 16 instance on `127.0.0.1:5433`, using binaries already installed with Odoo. Start it with:
+
+```powershell
+.\scripts\Start-LocalPostgres.ps1
+```
+
+On first run, this creates a local cluster, a generated administrator password, and the dedicated `infraguard` login and `infraguard_db` database. Later runs reuse them. The application login has no superuser, database-creation, or role-creation privileges. Data, logs, and the cluster administrator password live under `%LOCALAPPDATA%/InfraGuard/postgres`, outside OneDrive. Application credentials live in the Git-ignored `application-local.properties`. Keep the credential files private.
+
+The separate instance binds only to the loopback interface. Odoo continues using its existing PostgreSQL instance on port 5432. To stop the InfraGuard instance:
+
+```powershell
+.\scripts\Stop-LocalPostgres.ps1
+```
+
+Start the database again after a reboot before running the backend. These scripts do not install a Windows service. For a different binary location, pass `-PgBin` with the PostgreSQL bin directory. For an existing server with known administrator credentials, `Initialize-LocalDatabase.ps1` is also available and prompts for its administrator password.
+
+Run commands from the backend directory so Spring can find the local configuration:
+
+```powershell
+.\mvnw.cmd verify
+.\mvnw.cmd spring-boot:run
+```
+
+Check `http://localhost:8080/actuator/health`; a working application and database return `{"status":"UP"}`. There are no application endpoints yet, so `/` returns 404.
+
+For IntelliJ, open the backend's `pom.xml`, use JDK 21 or newer for the project and Maven runner, and keep the run configuration's working directory set to the backend directory.
+
+For manual setup, copy `application-local.properties.example` to `application-local.properties` and enter the dedicated database credentials. Deployment can instead supply `DB_URL`, `DB_USERNAME`, and `DB_PASSWORD` through environment variables.
