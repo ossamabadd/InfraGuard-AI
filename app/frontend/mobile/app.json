@@ -1,0 +1,55 @@
+{
+  "expo": {
+    "name": "InfraGuard Terrain",
+    "slug": "infraguard-terrain",
+    "icon": "./assets/icon.png",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "bundleIdentifier": "ma.infraguard.terrain"
+    },
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/icon.png",
+        "backgroundColor": "#faf8f1"
+      },
+      "package": "ma.infraguard.terrain"
+    },
+    "web": {
+      "bundler": "metro"
+    },
+    "plugins": [
+      "./plugins/withAndroidBuildCompatibility.cjs",
+      "expo-font",
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "Prendre une photo pour documenter un contrôle terrain.",
+          "photosPermission": "Choisir une photo à joindre à une inspection.",
+          "microphonePermission": false
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Relever votre position lors d’un contrôle terrain."
+        }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "ios": {
+            "extraPods": [
+              {
+                "name": "simdjson",
+                "path": "../node_modules/@nozbe/simdjson",
+                "modular_headers": true
+              }
+            ]
+          }
+        }
+      ]
+    ]
+  }
+}

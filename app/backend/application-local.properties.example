@@ -1,0 +1,5 @@
+# Copy to application-local.properties in this directory for manual configuration.
+# The setup script creates that ignored file with a generated password.
+spring.datasource.url=jdbc:postgresql://127.0.0.1:5433/infraguard_db
+spring.datasource.username=infraguard
+spring.datasource.password=replace-with-your-database-password
