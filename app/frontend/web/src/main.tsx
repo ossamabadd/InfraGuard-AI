@@ -1,105 +1,163 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { createRoot } from "react-dom/client";
-import { auth, connect, request } from "./api";
+import {useEffect, useMemo, useRef, useState, type FormEvent} from "react";
+import {createRoot} from "react-dom/client";
+import "@fontsource-variable/dm-sans";
 import "./styles.css";
-import {AnomalyPanel,WorkBoard} from "./work";
-import {CatalogAdmin} from "./catalog";
+import {auth, connect, request, requestPages} from "./api";
+import {WorkBoard} from "./work";
+import {AccessAdmin, CatalogAdmin} from "./catalog";
+import {AssetMap, Alerts, useSupervisorAlerts} from "./supervision";
+import {ExpoDossiers} from "./expo-dossiers";
+import {Access, Shell, type Page} from "./shell";
+import {Empty, Inspection, MissionRow, Overview, Plan, names, type Bundle, type Catalog, type Dossier, type Mission} from "./missions";
+import {Icon} from "./icons";
+import {useRefresh} from "./useRefresh";
+import {Dashboard,Rounds} from "./rounds";
 
-type Mission = {id:string; siteId:string; siteName:string; equipmentName:string; inspectorId:string; dueAt:string; status:string; revision:number; checklistVersion:number};
-type Bundle = { mission: Mission; items: {code:string;label:string;required:boolean;photoRequired:boolean}[] };
-type Dossier = { observations: {item_code:string;answer:string;note:string}[];
-  photos:{id:string;item_code:string;marks:{x:number;y:number}[]}[] };
-type Catalog = {
-  sites:{id:string;name:string;region:string}[];
-  equipment:{id:string;siteId:string;name:string;code:string}[];
-  inspectors:{id:string;siteId:string}[];
-  technicians:{id:string;siteId:string}[];
-  checklists:{id:string;name:string;version:number}[];
-};
-const names:Record<string,string> = {ASSIGNED:"Affectée",IN_PROGRESS:"En cours",PENDING_REVIEW:"En validation",
-  CORRECTION_REQUIRED:"À corriger",APPROVED:"Approuvée",CANCELLED:"Annulée"};
-const answers:Record<string,string> = {PASS:"Conforme",FAIL:"Défaut",NOT_APPLICABLE:"Sans objet"};
-const date = (s:string) => new Intl.DateTimeFormat("fr-MA",{dateStyle:"medium",timeStyle:"short"}).format(new Date(s));
-const errorText = (error:unknown) => error instanceof Error ? error.message : "Une erreur est survenue.";
+const errorText = (e:unknown) => e instanceof Error ? e.message : "Une erreur est survenue.";
 const emptyCatalog:Catalog = {sites:[],equipment:[],inspectors:[],technicians:[],checklists:[]};
 
-function Portal({connected}:{connected:boolean}) {
-  const [ready,setReady] = useState(connected);
-  const [missions,setMissions] = useState<Mission[]>([]);
-  const [catalog,setCatalog] = useState<Catalog>(emptyCatalog);
-  const [selected,setSelected] = useState<string|null>(null);
-  const [bundle,setBundle] = useState<Bundle|null>(null);
-  const [dossier,setDossier] = useState<Dossier|null>(null);
-  const [loading,setLoading] = useState(false);
-  const [issue,setIssue] = useState("");
-  const [search,setSearch] = useState("");
-  const [status,setStatus] = useState("");
-  const [showWork,setShowWork] = useState(false);
-  const [plan,setPlan] = useState(false);
-  const [site,setSite] = useState("");
-  const [reason,setReason] = useState("");
-  const supervisor = auth?.hasRealmRole("supervisor") ?? false;
-  const technician = auth?.hasRealmRole("technician") ?? false;
-  const admin = auth?.hasRealmRole("admin") ?? false;
-  const [showAdmin,setShowAdmin] = useState(admin && !supervisor && !technician && !auth?.hasRealmRole("inspector"));
-  const missionRole = supervisor || (auth?.hasRealmRole("inspector") ?? false);
-  const filtered = useMemo(()=>missions.filter(m=>(!status || m.status===status)
-    && (m.equipmentName+" "+m.siteName+" "+m.id).toLocaleLowerCase("fr").includes(search.trim().toLocaleLowerCase("fr"))),
-    [missions,search,status]);
-
-  async function refresh() {
-    const result:Mission[]=[];
-    // Bound the interactive listing; move to server-side search before larger deployments.
-    for (let offset=0;offset<500;offset+=100) {
-      const page=await request<Mission[]>("/missions?limit=100&offset="+offset);
-      result.push(...page);
-      if(page.length<100) break;
-    }
-    setMissions(result);
+function Portal() {
+  const [ready,setReady] = useState(true);
+  const admin=!!auth?.hasRealmRole("admin");
+  const supervisor=!admin&&!!auth?.hasRealmRole("supervisor");
+  const technician=!admin&&(supervisor||!!auth?.hasRealmRole("technician"));
+  const inspector=!admin&&(technician||!!auth?.hasRealmRole("inspector"));
+  const roles={supervisor,technician,inspector,admin};
+  const missionRole=supervisor||inspector;
+  const alertFeed=useSupervisorAlerts(ready&&supervisor);
+  const [page,setPage]=useState<Page>(supervisor?"dashboard":inspector?"rounds":admin?"admin":"missions");
+  const [missions,setMissions]=useState<Mission[]>([]);
+  const [catalog,setCatalog]=useState<Catalog>(emptyCatalog);
+  const [selected,setSelected]=useState("");
+  const [detail,setDetail]=useState<{bundle:Bundle;dossier:Dossier}>();
+  const [fetching,setFetching]=useState(false);
+  const [saving,setSaving]=useState(false);
+  const [issue,setIssue]=useState("");
+  const [listIssue,setListIssue]=useState("");
+  const [search,setSearch]=useState("");
+  const [status,setStatus]=useState("");
+  const [assetFilter,setAssetFilter]=useState("");
+  const [plan,setPlan]=useState(false);
+  const [createdRound,setCreatedRound]=useState("");
+  const [workId,setWorkId]=useState("");
+  const [site,setSite]=useState("");
+  const [reason,setReason]=useState("");
+  const [reload,setReload]=useState(0);
+  const [lastRead,setLastRead]=useState<Date>();
+  const [refreshDetail,setRefreshDetail]=useState(0);
+  const reading=useRef(0);
+  const filters=!!(search.trim()||status||assetFilter);
+  const filtered=useMemo(()=>missions.filter(m=>(!status||m.status===status)&&(!assetFilter||m.equipmentId===assetFilter)
+    && [m.equipmentName,m.siteName,m.inspectorName,m.roundName,m.equipmentCode,m.id].join(" ").toLocaleLowerCase("fr").includes(search.trim().toLocaleLowerCase("fr"))),
+    [missions,search,status,assetFilter]);
+  const updated=missions.find(m=>m.id===selected);
+  const stale=detail&&updated&&updated.revision!==detail.bundle.mission.revision;
+  const viewing=page==="missions"&&missionRole&&ready;
+  const tracking=missionRole&&ready&&["dashboard","rounds","missions"].includes(page);
+  const reloadList=()=>setReload(id=>id+1);
+  const reset=()=>{setAssetFilter("");setSearch("");setStatus("");};
+  function navigate(next:Page) {
+    setIssue("");
+    setCreatedRound("");
+    setWorkId("");
+    setPage(next);
+    if(next==="missions"){reset();setSelected("");reloadList();}
   }
-  async function open(id:string) {
+
+  async function refresh(signal:AbortSignal) {
+    const version=++reading.current;
     try {
-      setIssue(""); setLoading(true); setSelected(id); setBundle(null); setDossier(null); setReason("");
-      const path="/missions/"+encodeURIComponent(id);
-      const [current, inspection] = await Promise.all([request<Bundle>(path),request<Dossier>(path+"/inspection")]);
-      setBundle(current); setDossier(inspection);
-    } catch(error) { setIssue(errorText(error)); } finally { setLoading(false); }
+      const result=await requestPages<Mission>("/missions",signal);
+      if(signal.aborted||version!==reading.current)return;
+      setMissions(result);
+      setLastRead(new Date());
+      setListIssue("");
+    }catch(error){if(!signal.aborted&&version===reading.current)setListIssue(errorText(error));}
   }
   useEffect(()=>{
-    if(!ready) return;
     const instance=auth;
-    if(instance) instance.onAuthLogout=()=>setReady(false);
-    if (!missionRole) return ()=>{ if(instance) instance.onAuthLogout=undefined; };
-    setLoading(true);
-    refresh().catch(e=>setIssue(errorText(e))).finally(()=>setLoading(false));
-    if(supervisor) request<Catalog>("/planning").then(setCatalog).catch(e=>setIssue(errorText(e)));
-    return ()=>{ if(instance) instance.onAuthLogout=undefined; };
-  },[ready,supervisor,missionRole]);
+    if(instance)instance.onAuthLogout=()=>setReady(false);
+    return ()=>{if(instance)instance.onAuthLogout=undefined;};
+  },[]);
+  useEffect(()=>{
+    if(!tracking)return;
+    const controller=new AbortController();
+    setFetching(true);
+    void refresh(controller.signal).finally(()=>{if(!controller.signal.aborted)setFetching(false);});
+    return ()=>controller.abort();
+  },[tracking,reload]);
+  useRefresh(tracking&&!fetching&&!saving&&!plan,refresh);
+  useEffect(()=>{
+    if(!ready||!supervisor||(!tracking&&page!=="assets"))return;
+    const controller=new AbortController();
+    request<Catalog>("/planning",{signal:controller.signal}).then(data=>{
+      if(!controller.signal.aborted)setCatalog(data);
+    }).catch(e=>{if(!controller.signal.aborted)setIssue(errorText(e));});
+    return ()=>controller.abort();
+  },[page,tracking,ready,supervisor,reload]);
 
-  async function submitPlan(event:React.FormEvent<HTMLFormElement>) {
+  // Keep a usable detail pane on wide screens. On a phone the list is the first view.
+  useEffect(()=>{
+    if(!viewing||fetching||!lastRead||listIssue||saving)return;
+    if(!filtered.some(m=>m.id===selected)){
+      const first=filtered.find(m=>m.status==="PENDING_REVIEW")??filtered[0];
+      setSelected(window.matchMedia("(min-width: 1024px)").matches&&first?first.id:"");
+    }
+  },[viewing,filtered,fetching,lastRead,listIssue,selected,saving]);
+  useEffect(()=>{
+    setDetail(undefined);setReason("");
+    if(!selected||!viewing)return;
+    const controller=new AbortController();
+    const path="/missions/"+encodeURIComponent(selected);
+    const init={signal:controller.signal};
+    setIssue("");
+    Promise.all([request<Bundle>(path,init),request<Dossier>(path+"/inspection",init)])
+      .then(([bundle,dossier])=>{
+        if(controller.signal.aborted)return;
+        if(bundle.mission.revision!==dossier.revision)throw Error("Le dossier a changé. Actualisez la mission.");
+        setDetail({bundle,dossier});
+      }).catch(error=>{if(!controller.signal.aborted)setIssue(errorText(error));});
+    return ()=>controller.abort();
+  },[selected,viewing,refreshDetail]);
+
+  function open(id:string) {
+    setIssue("");setSelected(id);
+    setRefreshDetail(current=>current+1);
+    if(window.innerWidth<1024)window.scrollTo(0,0);
+  }
+  function showMission(id:string) {
+    navigate("missions");open(id);
+    window.scrollTo(0,0);
+  }
+
+  async function submitPlan(event:FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form=new FormData(event.currentTarget);
     const [checklistId,version]=String(form.get("checklist")).split(":");
     const planned=new Date(String(form.get("due")));
-    if(Number.isNaN(planned.getTime())) {setIssue("Choisissez une échéance valide.");return;}
+    if(Number.isNaN(planned.getTime())){setIssue("Choisissez une échéance valide.");return;}
     try {
-      setLoading(true);setIssue("");
-      const created=await request<Mission>("/missions",{method:"POST",body:JSON.stringify({siteId:site,
-        equipmentId:form.get("equipment"),inspectorId:form.get("inspector"),checklistId,
+      setSaving(true);setIssue("");
+      const created=await request<Mission[]>("/missions/rounds",{method:"POST",body:JSON.stringify({
+        operationId:form.get("operationId"),description:form.get("description"),siteId:site,
+        equipmentIds:form.getAll("equipment"),inspectorId:form.get("inspector"),checklistId,
         checklistVersion:Number(version),dueAt:planned.toISOString()})});
-      setPlan(false); await refresh(); await open(created.id);
-    } catch(e) {setIssue(errorText(e));} finally{setLoading(false);}
+      const ids=new Set(created.map(m=>m.id));
+      setCreatedRound(created[0]?.roundId??"");
+      setMissions(old=>[...created,...old.filter(m=>!ids.has(m.id))]);
+      setPlan(false);reset();setSite("");setPage("rounds");reloadList();window.scrollTo(0,0);
+    }catch(e){setIssue(errorText(e));}finally{setSaving(false);}
   }
   async function review(action:"APPROVE"|"REQUEST_CORRECTION") {
-    if(!bundle || (action==="REQUEST_CORRECTION" && !reason.trim())) return;
+    if(!detail||saving||(action==="REQUEST_CORRECTION"&&!reason.trim()))return;
+    const {mission}=detail.bundle;
     try {
-      setLoading(true);setIssue("");
-      await request("/missions/"+bundle.mission.id+"/inspection/transitions",{method:"POST",
-        body:JSON.stringify({operationId:crypto.randomUUID(),baseRevision:bundle.mission.revision,action,reason:reason.trim()||null})});
-      await refresh(); await open(bundle.mission.id);
-    } catch(e) {setIssue(errorText(e));} finally{setLoading(false);}
+      setSaving(true);setIssue("");
+      await request("/missions/"+mission.id+"/inspection/transitions",{method:"POST",
+        body:JSON.stringify({operationId:crypto.randomUUID(),baseRevision:mission.revision,action,reason:reason.trim()||null})});
+      reloadList();open(mission.id);
+    }catch(e){setIssue(errorText(e));}finally{setSaving(false);}
   }
-
   async function downloadReport(mission:Mission) {
     try {
       setIssue("");
@@ -112,104 +170,74 @@ function Portal({connected}:{connected:boolean}) {
     }catch(e){setIssue(errorText(e));}
   }
 
-
-  if(!ready) return <main className="mx-auto grid min-h-screen max-w-xl items-center p-6"><section className="panel p-10">
-    <p className="mb-3 text-xs font-semibold tracking-[.22em] text-teal-300">INFRAGUARD AI</p>
-    <h1 className="text-4xl font-semibold">Supervision terrain</h1>
-    <p className="meta my-5">Planifiez les missions, examinez les preuves et validez les inspections.</p>
-    {auth ? <button className="action" onClick={()=>void auth?.login({redirectUri:location.origin+"/"})}>Se connecter</button>
-      : <p className="badge inline-block">Configuration Keycloak requise</p>}
-  </section></main>;
-  return <main className="mx-auto max-w-7xl p-4 sm:p-8">
-    <header className="mb-7 flex flex-wrap items-center justify-between gap-4">
-      <div><p className="text-xs font-semibold tracking-[.22em] text-teal-300">INFRAGUARD AI • PORTAIL</p>
-      <h1 className="mt-2 text-3xl font-semibold sm:text-4xl">Supervision terrain</h1></div>
-      <div className="flex flex-wrap gap-2">{admin && (missionRole||technician) && <button type="button" className="subtle" aria-pressed={showAdmin} onClick={()=>{setShowAdmin(!showAdmin);if(showAdmin&&supervisor)request<Catalog>("/planning").then(setCatalog).catch(e=>setIssue(errorText(e)));}}>Administration</button>}{!showAdmin&&(supervisor||technician)&&missionRole&&<button className="subtle" onClick={()=>setShowWork(!showWork)}>{showWork?"Missions":"Interventions"}</button>}{supervisor && !showWork && !showAdmin && <button className="action" onClick={()=>setPlan(!plan)}>{plan?"Fermer":"Planifier une mission"}</button>}
-      <button className="subtle" onClick={()=>void auth?.logout({redirectUri:location.origin+"/"})}>Déconnexion</button></div>
-    </header>
-    {issue && <p role="alert" className="my-3 rounded-xl border border-red-200/30 p-3 text-red-200">{issue}</p>}
-    {admin && showAdmin && <CatalogAdmin/>}
-    {!showAdmin && (showWork || !missionRole) && (supervisor||technician) && <WorkBoard supervisor={supervisor} />}
-    {!admin && !missionRole && !technician && <p className="meta">Aucun rôle terrain ou supervision n’est attribué.</p>}
-    {missionRole&&!showWork&&!showAdmin&&<>
-    <div className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
-      {[["Missions affichées",missions.length],["À examiner",missions.filter(m=>m.status==="PENDING_REVIEW").length],
-      ["Approuvées",missions.filter(m=>m.status==="APPROVED").length]].map(([label,value])=><section className="panel" key={label}>
-        <p className="meta">{label}</p><p className="mt-2 text-3xl font-semibold">{value}</p></section>)}
-    </div>
-    {plan && <form className="panel mb-5 grid gap-3 sm:grid-cols-2" onSubmit={e=>void submitPlan(e)}>
-      <h2 className="text-lg font-semibold sm:col-span-2">Planifier une mission</h2>
-      {catalog.sites.length===0 && <p className="meta sm:col-span-2">Aucun site n’est disponible pour votre compte.</p>}
-      <label>Site<select className="field" required value={site} onChange={e=>setSite(e.target.value)}><option value="">Choisir</option>
-        {catalog.sites.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
-      <label>Équipement<select key={"e"+site} className="field" name="equipment" required><option value="">Choisir</option>
-        {catalog.equipment.filter(s=>s.siteId===site).map(s=><option key={s.id} value={s.id}>{s.code} · {s.name}</option>)}</select></label>
-      <label>Inspecteur<select key={"i"+site} className="field" name="inspector" required><option value="">Choisir</option>
-        {catalog.inspectors.filter(s=>s.siteId===site).map(s=><option key={s.id} value={s.id}>{s.id}</option>)}</select></label>
-      <label>Checklist<select className="field" name="checklist" required><option value="">Choisir</option>
-        {catalog.checklists.map(c=><option key={c.id+":"+c.version} value={c.id+":"+c.version}>{c.name} · v{c.version}</option>)}</select></label>
-      <label>Échéance<input className="field" name="due" type="datetime-local" required /></label>
-      <div className="self-end"><button className="action" disabled={loading || !site}>Affecter la mission</button></div>
-    </form>}
-    <div className="grid gap-4 lg:grid-cols-[.9fr_1.2fr]">
-      <section className="panel" aria-labelledby="missions-heading">
-        <div className="mb-4 flex justify-between gap-2"><h2 className="text-xl font-semibold" id="missions-heading">Missions</h2>
-          <button className="subtle" disabled={loading} onClick={()=>void refresh().catch(e=>setIssue(errorText(e)))}>Actualiser</button></div>
-        <div className="mb-4 grid grid-cols-2 gap-2"><input className="field" aria-label="Rechercher" placeholder="Site ou équipement" value={search} onChange={e=>setSearch(e.target.value)}/>
-          <select className="field" aria-label="Filtrer par statut" value={status} onChange={e=>setStatus(e.target.value)}><option value="">Tous les statuts</option>
-            {Object.entries(names).map(([key,value])=><option key={key} value={key}>{value}</option>)}</select></div>
-        {missions.length===500 && <p className="meta mb-3">500 dernières missions affichées.</p>}
-        {filtered.length===0 && <p className="meta py-6">{loading?"Chargement…":"Aucune mission à afficher."}</p>}
-        <ul className="grid gap-2">{filtered.map(m=><li key={m.id}>
-          <button type="button" className={"w-full rounded-2xl border p-3 text-left hover:bg-white/5 "+(selected===m.id?"border-teal-300/50":"border-white/10")}
-            aria-pressed={selected===m.id} disabled={loading} onClick={()=>void open(m.id)}>
-            <div className="flex flex-wrap items-center justify-between gap-2"><span className="font-medium">{m.equipmentName}</span><span className="badge">{names[m.status]??m.status}</span></div>
-            <p className="meta mt-1">{m.siteName} · {date(m.dueAt)}</p></button></li>)}</ul>
-      </section>
-      <section className="panel" aria-label="Détail de l’inspection">
-        {!bundle ? <p className="meta">{loading && selected?"Ouverture du dossier…":"Sélectionnez une mission pour consulter son dossier."}</p> :
-          <><div className="mb-5 flex flex-wrap items-start justify-between gap-2"><div>
-            <h2 className="text-xl font-semibold">{bundle.mission.equipmentName}</h2><p className="meta">{bundle.mission.siteName} · Checklist v{bundle.mission.checklistVersion} · {bundle.items.length} contrôles</p></div>
-            <span className="badge">{names[bundle.mission.status]??bundle.mission.status}</span></div>
-          <ul className="grid gap-3">{bundle.items.map(item=>{
-            const obs=dossier?.observations.find(o=>o.item_code===item.code);
-            const photos=dossier?.photos.filter(p=>p.item_code===item.code)??[];
-            return <li key={item.code} className="rounded-xl border border-white/10 p-3">
-              <div className="flex justify-between gap-2"><h3 className="font-medium">{item.label}</h3><span className="meta">{obs?(answers[obs.answer]??obs.answer):"Non renseigné"}</span></div>
-              {obs?.note && <p className="meta mt-2 whitespace-pre-wrap">{obs.note}</p>}
-              {photos.length>0 && <div className="mt-3 grid gap-2 sm:grid-cols-2">{photos.map(p=><Photo key={p.id} mission={bundle.mission.id} photo={p}/>)}</div>}
-            </li>;
-          })}</ul>
-          {bundle.mission.status==="APPROVED" && <button className="subtle mt-4" onClick={()=>void downloadReport(bundle.mission)}>Télécharger le rapport PDF</button>}
-          {supervisor && bundle.mission.status==="APPROVED" && <AnomalyPanel key={bundle.mission.id} mission={bundle.mission.id} site={bundle.mission.siteId} defects={bundle.items.filter(i=>dossier?.observations.some(o=>o.item_code===i.code&&o.answer==="FAIL"))} technicians={catalog.technicians}/> }
-          {supervisor && bundle.mission.status==="PENDING_REVIEW" && <div className="mt-5 grid gap-2">
-            <label htmlFor="reason">Motif de correction</label>
-            <textarea id="reason" className="field" value={reason} maxLength={2000} onChange={e=>setReason(e.target.value)} />
-            <div className="flex flex-wrap gap-2"><button className="action" onClick={()=>void review("APPROVE")} disabled={loading}>Approuver</button>
-              <button className="subtle" onClick={()=>void review("REQUEST_CORRECTION")} disabled={loading||!reason.trim()}>Demander une correction</button></div>
-          </div>}
-        </>}
-      </section>
-    </div>
+  if(!ready)return <Access state="welcome"/>;
+  const current=detail?.bundle.mission.id===selected?detail:undefined;
+  const actions=tracking&&<>
+    <button className="subtle" disabled={fetching||saving} onClick={()=>{reloadList();if(viewing&&selected)open(selected);}}>
+      <Icon name="refresh" className={fetching?"turning":""} size={17}/>Actualiser
+    </button>
+    {supervisor&&<button className="action" disabled={saving} onClick={()=>{setIssue("");setPlan(true);}}>
+      <Icon name="plus"/>Planifier une tournée
+    </button>}
+  </>;
+  return <Shell page={page} navigate={navigate} roles={roles} count={alertFeed.alerts.length} mode={alertFeed.mode} actions={actions}>
+    {issue&&!plan&&<p role="alert" className="callout warning">{issue}</p>}
+    {plan&&tracking&&supervisor&&<Plan catalog={catalog} site={site} onSite={setSite} loading={saving} issue={issue}
+      submit={submitPlan} close={()=>{setPlan(false);setIssue("");}}/>}
+    {tracking&&listIssue&&<p className="callout warning" role="alert">{listIssue}</p>}
+    {page==="dashboard"&&supervisor&&<Dashboard missions={missions} open={showMission}
+      choose={value=>{navigate("missions");setStatus(value);}} seeRounds={()=>navigate("rounds")}
+      seeAlerts={()=>navigate("alerts")} alerts={alertFeed.alerts.length}/>}
+    {page==="rounds"&&missionRole&&<Rounds key={createdRound} created={createdRound} missions={missions} open={showMission} loading={fetching}/>}
+    {page==="expo"&&missionRole&&<ExpoDossiers/>}
+    {page==="assets"&&supervisor&&<AssetMap sites={catalog.sites} equipment={catalog.equipment} onOpen={a=>{
+      navigate("missions");setAssetFilter(a.id);
+    }}/>}
+    {page==="alerts"&&supervisor&&<Alerts feed={alertFeed} openMission={id=>{
+      navigate("missions");open(id);
+    }} openWork={id=>{navigate("work");setWorkId(id);}}/>}
+    {page==="admin"&&admin&&<AccessAdmin/>}
+    {page==="catalog"&&supervisor&&<CatalogAdmin/>}
+    {page==="work"&&technician&&<WorkBoard key={workId} supervisor={supervisor} initialId={workId}/>}
+    {!admin&&!missionRole&&!technician&&<Empty icon="lock" title="Aucun rôle attribué" body="Demandez un accès à votre administrateur."/>}
+    {viewing&&<>
+      <Overview missions={missions} status={status} choose={value=>{setStatus(value);setSelected("");}}/>
+      <div className={"split"+(selected?" has-detail":"")}>
+        <section className="panel master" aria-labelledby="missions-heading" aria-busy={fetching}>
+          <div className="list-header">
+            <h2 id="missions-heading">Suivi des missions <span className="total">{filtered.length}</span></h2>
+            {filters&&<button className="text-action" onClick={reset}>Tout effacer</button>}
+          </div>
+          <div className="filters">
+            <label className="search"><Icon name="search" size={17}/>
+              <input type="search" className="field" aria-label="Rechercher" placeholder="Site ou équipement" value={search} onChange={e=>setSearch(e.target.value)}/>
+            </label>
+            <select className="field" aria-label="Filtrer par statut" value={status} onChange={e=>setStatus(e.target.value)}>
+              <option value="">Tous les statuts</option>
+              {Object.entries(names).map(([key,value])=><option key={key} value={key}>{value}</option>)}
+            </select>
+          </div>
+          {assetFilter&&<button className="text-action mb-3" onClick={()=>setAssetFilter("")}>
+            <Icon name="close" size={16}/>{catalog.equipment.find(a=>a.id===assetFilter)?.name||"Effacer le filtre équipement"}
+          </button>}
+          {!filtered.length?<Empty icon={filters?"search":"missions"} title={fetching?"Chargement…":filters?"Aucun résultat":"Aucune mission"}
+            body={filters?"Modifiez vos filtres ou votre recherche.":fetching?"":supervisor?"Planifiez une tournée pour commencer le suivi.":"Vos prochaines affectations apparaîtront ici."}/>:
+            <ul className="records">{filtered.map(m=><MissionRow key={m.id} mission={m} active={selected===m.id} open={()=>open(m.id)}/>)}</ul>}
+          {lastRead&&<p className="read-time">Actualisé à {lastRead.toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"})}</p>}
+        </section>
+        <section className="panel detail" aria-label="Détail de l’inspection">
+          <button className="text-action return" onClick={()=>setSelected("")}><Icon name="back"/>Toutes les missions</button>
+          {stale&&<button className="callout warning w-full" onClick={()=>open(selected)}><Icon name="refresh"/>Nouvelle version disponible. Actualiser le dossier</button>}
+          {current?<Inspection {...current} catalog={catalog} supervisor={supervisor} loading={saving||!!stale}
+            reason={reason} setReason={setReason} review={review} download={()=>void downloadReport(current.bundle.mission)}/>:
+            selected?<p role="status" className="meta">{issue?"Ouverture impossible. Actualisez la mission.":"Ouverture du dossier…"}</p>:
+            <Empty icon="folder" title="Détail de l’inspection" body="Sélectionnez une mission pour consulter les contrôles et les preuves."/>}
+        </section>
+      </div>
     </>}
-  </main>;
-}
-function Photo({mission,photo}:{mission:string;photo:Dossier["photos"][number]}) {
-  const [src,setSrc]=useState(""); const [issue,setIssue]=useState(false);
-  useEffect(()=>{
-    let closed=false;let object="";
-    request<Blob>("/missions/"+mission+"/inspection/photos/"+photo.id,{},true).then(blob=>{
-      if(!closed){ object=URL.createObjectURL(blob);setSrc(object); }
-    }).catch(()=>{ if(!closed)setIssue(true); });
-    return ()=>{closed=true;if(object)URL.revokeObjectURL(object);};
-  },[mission,photo.id]);
-  return issue?<p className="meta">Photo indisponible</p>:src?<div className="relative w-fit">
-    <img className="h-auto max-w-full rounded-xl" src={src} alt="Preuve photographique de l’inspection" />
-    {photo.marks.map((p,i)=><span key={i} aria-hidden className="absolute size-3 -translate-1/2 rounded-full border-2 border-white bg-red-500" style={{left:(p.x*100)+"%",top:(p.y*100)+"%"}} />)}
-  </div>:<p className="meta">Chargement de la photo…</p>;
+  </Shell>;
 }
 const root=createRoot(document.getElementById("root")!);
-root.render(<main className="mx-auto mt-14 max-w-lg p-6" aria-busy>Chargement du portail…</main>);
-connect().then(connected=>root.render(<Portal connected={connected} />)).catch(()=>root.render(
-  <main className="mx-auto mt-14 max-w-lg p-6" role="alert">Impossible de joindre le service d’identité. Vérifiez sa configuration puis rechargez cette page.</main>
-));
+root.render(<Access state="loading"/>);
+connect().then(ready=>root.render(ready?<Portal/>:<Access state="welcome"/>))
+  .catch(()=>root.render(<Access state="error"/>));

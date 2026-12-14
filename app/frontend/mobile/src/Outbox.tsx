@@ -1,172 +1,96 @@
 import React from "react";
-import { Text, View } from "react-native";
+import { Platform, StyleSheet, Text, View } from "react-native";
 import type { Mission } from "./model";
-import {
-  Button,
-  Chip,
-  Entry,
-  Field,
-  Info,
-  Micro,
-  Option,
-  Section,
-  Title,
-  s,
-} from "./ui";
+import { ExportDossierButton } from "./ExportDossierButton";
+import { Button, Chip, EmptyState, Entry, Info, Section, p, s } from "./ui";
+import { NetworkLabel, transferLabel } from "./SyncStatus";
+import { portalConfigured, type usePortalSync } from "./usePortalSync";
+import { sameAccount } from "./portalSync";
+import { DeviceCode } from "./DeviceCode";
+import { Icon } from "./Art";
 
-type Props = {
-  missions: Mission[];
-  online: boolean;
-  setOnline: (value: boolean) => void;
-  update: (id: string, edit: (m: Mission) => Mission) => Promise<boolean>;
-  open: (id: string) => void;
-  conflict: (id: string) => void;
-  synchronize: () => void;
-  storageIssue: boolean;
-};
-export function Outbox({
-  missions,
-  online,
-  setOnline,
-  update,
-  open,
-  conflict,
-  synchronize,
-  storageIssue,
-}: Props) {
-  const queued = missions.filter((m) => m.stage === "Terminée localement");
-  const active = queued.some((m) => m.transfer === "En transfert");
-  const eligible = queued.some(
-    (m) => m.transfer === "En attente" || m.transfer === "En échec",
-  );
-  return (
-    <>
-      <Title
-        over="SYNCHRONISATION"
-        title="Envois"
-        sub="Les dossiers terminés restent sur cet appareil jusqu’à confirmation de réception."
-      />
-      <View style={[s.card, s.inner]}>
-        <Section title="Serveur de démonstration" />
-        <Text style={s.sub}>
-          Testez une réception ou une coupure. Les photos et les relevés restent
-          sur cet appareil.
-        </Text>
-        <View style={[s.row, { flexWrap: "wrap" }]}>
-          <Option
-            label="Hors ligne"
-            selected={!online}
-            action={() => setOnline(false)}
-          />
-          <Option
-            label="En ligne"
-            selected={online}
-            action={() => setOnline(true)}
-          />
-        </View>
+type Portal = ReturnType<typeof usePortalSync>;
+const timestamp = (time: number) => new Date(time).toLocaleString("fr-FR", {
+  day:"numeric",month:"short",hour:"2-digit",minute:"2-digit",
+});
+
+function LinkPanel({portal, pending}: {portal: Portal; pending: number}) {
+  const offline = portal.connection === "offline";
+  const linked = !!portal.target;
+  const active = linked && !portal.needsLogin;
+  const explanation = !portalConfigured ? (Platform.OS === "web"
+    ? "Exportez le fichier, puis importez-le dans Dossiers Expo sur le portail."
+    : "Cette version conserve les dossiers sur le téléphone. Configurez l’API et Keycloak pour activer la synchronisation.") :
+    !linked ? "Liez votre compte et choisissez un site. Les dossiers terminés partiront par Wi-Fi ou données mobiles, y compris en arrière-plan si le système le permet." :
+    offline ? "Les dossiers restent sur le téléphone. L’envoi reprendra dès le retour du Wi-Fi ou des données mobiles." :
+    portal.phase === "retry" ? "Portail indisponible. Une nouvelle tentative est prévue automatiquement." :
+    portal.sending ? "Envoi des contrôles, photos et positions GPS…" :
+    pending ? "Les dossiers en attente seront envoyés automatiquement par Wi-Fi ou données mobiles." :
+    "Les prochains dossiers terminés seront envoyés automatiquement par Wi-Fi ou données mobiles.";
+  return <View style={[s.card,s.inner]}>
+    <View style={s.row}>
+      <View style={styles.tile}><Icon name={linked ? "sync" : "book"} color={p.blue} size={22}/></View>
+      <View style={[s.grow,{gap:2}]}>
+        <Text style={s.bold}>{portal.restoring ? "Ouverture du portail…" : linked ? portal.siteName :
+          portalConfigured ? "Synchronisation automatique" : "Carnet local"}</Text>
+        <Text style={s.sub}>{active ? "Site de destination" : linked ? "Session à renouveler" :
+          portalConfigured ? "Compte à lier" : "Export manuel"}</Text>
       </View>
-      <Section
-        title="File d’envoi"
-        meta={String(queued.length).padStart(2, "0")}
-      />
-      {!queued.length && (
-        <Info
-          icon="check"
-          text="Aucun dossier en attente. Les prochaines inspections terminées apparaîtront ici."
-        />
-      )}
-      {queued.map((item) => {
-        const photos = item.controls.flatMap((c) => c.photos);
-        return (
-          <View key={item.id} style={[s.card, s.inner]}>
-            <View style={s.between}>
-              <Micro>DOSSIER M-{item.id}</Micro>
-              <Chip label={item.transfer} />
-            </View>
-            <Entry
-              title={item.title}
-              sub={item.stage}
-              icon="files"
-              action={() => open(item.id)}
-            />
-            <Field
-              label="Photos reçues (simulation)"
-              value={
-                photos.filter((p) => p.received).length + " / " + photos.length
-              }
-            />
-            {item.transfer === "En échec" && (
-              <Text style={s.sub}>
-                Envoi interrompu. Les photos déjà reçues sont conservées.
-              </Text>
-            )}
-            {item.transfer === "En conflit" ? (
-              <Button
-                secondary
-                label="Examiner le conflit"
-                icon="flag"
-                action={() => conflict(item.id)}
-              />
-            ) : (
-              <>
-                {online && (
-                  <Button
-                    secondary
-                    label="Simuler un conflit"
-                    icon="flag"
-                    action={() => {
-                      void update(item.id, (m) => ({
-                        ...m,
-                        transfer: "En conflit",
-                      }));
-                      conflict(item.id);
-                    }}
-                  />
-                )}
-                {online && item.transfer === "En transfert" && (
-                  <Button
-                    secondary
-                    label="Simuler une interruption"
-                    icon="offline"
-                    action={() => {
-                      void update(item.id, (m) => ({
-                        ...m,
-                        transfer: "En échec",
-                      }));
-                    }}
-                  />
-                )}
-              </>
-            )}
-          </View>
-        );
-      })}
-      {!!queued.length && (
-        <Button
-          label={
-            active
-              ? "Transfert en cours…"
-              : queued.some((m) => m.transfer === "En échec")
-                ? "Reprendre le transfert"
-                : "Simuler la réception"
-          }
-          disabled={!online || active || !eligible || storageIssue}
-          icon="sync"
-          action={synchronize}
-        />
-      )}
-      <Section title="Dossiers reçus (démo)" />
-      {missions
-        .filter((m) => m.transfer === "Synchronisé")
-        .map((item) => (
-          <Entry
-            key={item.id}
-            title={item.title}
-            sub={item.stage + " · M-" + item.id}
-            icon="cloud"
-            action={() => open(item.id)}
-          />
-        ))}
-    </>
-  );
+    </View>
+    {!portal.restoring && !portal.device && !portal.choice && !portal.needsLogin &&
+      <Text style={s.sub} accessibilityLiveRegion="polite">{explanation}</Text>}
+    {!!portal.issue && <Info icon="alert" text={portal.issue}/>}
+    {portalConfigured && !portal.restoring && !portal.device && !portal.choice &&
+      <Button secondary={active} disabled={portal.busy || offline} icon={linked ? "person" : "sync"}
+        label={portal.busy ? "Connexion…" : linked ? (portal.needsLogin ? "Reconnecter le compte du portail" :
+          "Changer de site ou de compte") : "Lier le portail"} action={()=>void portal.connect()}/>}
+    {portal.device && <DeviceCode device={portal.device}/>}
+    {portal.choice && <>
+      <Text style={s.body}>Choisissez le site qui recevra les dossiers sans destination et vos prochaines inspections.</Text>
+      {portal.choice.sites.map(site => <Button key={site.id} icon="pin" label={site.name} disabled={portal.busy}
+        action={()=>void portal.selectSite(site)}/>)}
+    </>}
+    {(portal.device || portal.choice) && <Button label="Annuler" icon="close" secondary
+      disabled={!!portal.choice && portal.busy} action={portal.cancel}/>}
+  </View>;
 }
+
+export function Outbox({missions, open, portal}: {missions: Mission[]; open: (id:string)=>void; portal: Portal}) {
+  const completed = missions.filter(m => m.stage === "Terminée localement").reverse();
+  const waiting = completed.filter(m=>!m.portalReceipt && (m.destination || m.uploadIssue));
+  const local = completed.filter(m=>!m.portalReceipt && !m.destination && !m.uploadIssue);
+  const done = completed.filter(m=>m.portalReceipt).sort((a,b)=>(b.syncedAt??0)-(a.syncedAt??0));
+  const sections = [["À envoyer",waiting],["Dossiers locaux",local],["Synchronisés",done]] as const;
+  return <>
+    <View style={s.between}>
+      <Text accessibilityRole="header" style={s.title}>Envois</Text>
+      <NetworkLabel connection={portal.connection}/>
+    </View>
+    <LinkPanel portal={portal} pending={waiting.length}/>
+    {!completed.length && <EmptyState icon="files" title="Aucun dossier terminé"
+      text="Terminez une inspection pour retrouver son dossier ici."/>}
+    {sections.map(([title,items])=>items.length ? <View key={title} style={s.section}>
+      <Section title={title} meta={String(items.length)}/>
+      {items.map(item=>{
+        const label=transferLabel(item,portal);
+        return <View key={item.id} style={[s.card,s.inner,{gap:4}]}>
+          <View style={[s.between,{flexWrap:"wrap"}]}>
+            <Chip label={label}/>
+            <Text style={s.sub}>{item.syncedAt ? timestamp(item.syncedAt) : item.time}</Text>
+          </View>
+          <Entry title={item.title} sub={[item.code, item.destinationName || item.zone].join(" · ")}
+            icon="files" action={()=>open(item.id)}/>
+          {label==="Compte requis" && !portal.needsLogin && <Info icon="person" text="Reconnectez le compte associé à ce dossier pour l’envoyer."/>}
+          {!!item.uploadIssue && <Info icon="alert" text={item.uploadIssue}/>}
+          {item.uploadIssue && portal.target && sameAccount(item.destination,portal.target) &&
+            <Button secondary icon="sync" label="Réessayer" disabled={portal.busy || portal.needsLogin}
+              action={()=>void portal.retry(item)}/>}
+          {!item.portalReceipt && !item.destination && <ExportDossierButton mission={item}/>}
+        </View>;
+      })}
+    </View> : null)}
+  </>;
+}
+const styles = StyleSheet.create({
+  tile:{width:44,height:44,borderRadius:13,backgroundColor:p.tint,justifyContent:"center",alignItems:"center"},
+});

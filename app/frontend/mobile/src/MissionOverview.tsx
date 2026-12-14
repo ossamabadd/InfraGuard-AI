@@ -1,18 +1,19 @@
 import React from "react";
 import {
-  ImageBackground,
   Pressable,
   StyleSheet,
   Text,
   View,
 } from "react-native";
+import type { usePortalSync } from "./usePortalSync";
+import { FieldTransferNote, transferLabel, type FieldNotice } from "./SyncStatus";
+import { Bridge } from "./Bridge";
 import { Icon } from "./Art";
-import { count, editable, site, type Mission } from "./model";
+import { count, editable, type Mission } from "./model";
 import {
   Bar,
   Button,
   Chip,
-  Info,
   Micro,
   MissionRow,
   Plate,
@@ -24,78 +25,56 @@ import {
 export function MissionOverview({
   missions,
   open,
-  reports,
+  create, portal, queue, connectField, fieldNotice,
 }: {
+  portal: ReturnType<typeof usePortalSync>;
+  queue: () => void;
+  connectField?: () => void;
+  fieldNotice?: FieldNotice;
   missions: Mission[];
   open: (id: string) => void;
-  reports: () => void;
+  create: () => void;
 }) {
   const agenda = missions
     .filter(editable)
-    .sort((a, b) => a.time.localeCompare(b.time));
+    .sort((a,b)=>(a.plannedDate+a.time).localeCompare(b.plannedDate+b.time));
   const featured = agenda.find((m) => m.stage === "En cours") ?? agenda[0];
   const next = agenda.filter((m) => m !== featured);
   const corrections = missions.filter((m) => m.stage === "À corriger");
-  const date = new Date(
-    (featured ?? missions[0]).plannedDate + "T12:00:00",
-  ).toLocaleDateString("fr-FR", {
-    weekday: "long",
-    day: "numeric",
-    month: "long",
-    year: "numeric",
+  const last = missions.findLast(m=>m.stage==="Terminée localement");
+  const date = new Date().toLocaleDateString("fr-FR", {
+    weekday: "long", day: "numeric", month: "long",
   });
   return (
     <>
-      <View style={{ gap: 6 }}>
-        <Micro color={p.rust}>{date.toLocaleUpperCase("fr-FR")}</Micro>
+      <View style={{ gap: 7 }}>
+        <Micro color={p.blue}>{date.toLocaleUpperCase("fr-FR")}</Micro>
         <Text accessibilityRole="header" style={s.title}>
           Mes missions
         </Text>
-        <View style={s.row}>
-          <Icon name="pin" size={15} color={p.green} />
-          <Text style={s.sub}>{site}</Text>
-        </View>
       </View>
+      <FieldTransferNote notice={fieldNotice}/>
       {featured ? (
-        <View style={s.card}>
-          {featured.kind === "footing" ? (
-            <ImageBackground
-              source={require("../assets/sample-footing.png")}
-              resizeMode="cover"
-              imageStyle={{ width: "100%", height: "100%" }}
-              style={styles.photo}
-            >
-              <View style={styles.photoLabel}>
-                <Icon name="target" size={15} color="#fff" />
-                <Text style={[s.mono, { color: "#fff" }]}>{featured.code}</Text>
-              </View>
-            </ImageBackground>
-          ) : (
-            <Plate m={featured} />
-          )}
+        <View style={styles.featureCard}>
+          <Plate m={featured} />
           <View style={styles.feature}>
             <View style={s.between}>
-              <Micro color="#d9e2df">MISSION M-{featured.id}</Micro>
               <Chip label={featured.stage} />
-            </View>
-            <View>
-              <Text style={styles.featureTitle}>{featured.title}</Text>
-              <Text style={styles.light}>{featured.zone}</Text>
-            </View>
-            <View style={s.between}>
-              <Text style={styles.light}>
-                {count(featured)} / {featured.controls.length} contrôles
-              </Text>
               <View style={s.row}>
-                <Icon name="clock" color="#cbd6d6" size={15} />
-                <Text style={styles.light}>{featured.time}</Text>
+                <Icon name="clock" color={p.quiet} size={15} />
+                <Text style={s.sub}>{featured.time}</Text>
               </View>
             </View>
-            <Bar
-              value={count(featured)}
-              total={featured.controls.length}
-              dark
-            />
+            <View style={{ gap: 3 }}>
+              <Text accessibilityRole="header" style={styles.featureTitle}>{featured.title}</Text>
+              <Text style={s.sub}>{featured.zone}</Text>
+            </View>
+            <View style={{ gap: 7 }}>
+              <Text style={styles.progress}>
+                {count(featured)} sur {featured.controls.length} contrôles
+              </Text>
+              <Bar value={count(featured)} total={featured.controls.length} />
+            </View>
             <Button
               label={
                 featured.stage === "En cours"
@@ -107,25 +86,39 @@ export function MissionOverview({
           </View>
         </View>
       ) : (
-        <View style={s.section}>
-          <Info
-            icon="check"
-            text="Toutes les missions de la tournée sont terminées. Retrouvez vos inspections dans les dossiers."
-          />
-          <Button label="Consulter mes dossiers" action={reports} />
+        <View style={s.card}>
+          <View style={{width:"100%",aspectRatio:360/132}}><Bridge/></View>
+          <View style={styles.empty}>
+            <Text accessibilityRole="header" style={s.heading}>{connectField?"Aucune inspection locale en cours":"Aucune mission en cours"}</Text>
+            <Text style={[s.sub,{textAlign:"center"}]}>Créez une inspection pour commencer votre relevé, même hors connexion.</Text>
+          </View>
         </View>
       )}
+      <Button secondary={Boolean(featured)} label="Nouvelle inspection" icon="plus" action={create} />
+      {connectField && <Button secondary icon="book" label="Mes tournées" action={connectField}/>}
+      {last && !featured && <View style={s.section}>
+        <Section title="Dernière inspection"/>
+        <View style={[s.card,styles.agenda]}>
+          <MissionRow m={last} action={()=>open(last.id)}/>
+          <Pressable accessibilityRole="button" onPress={queue} style={[s.between,styles.ruled,{paddingVertical:12}]}>
+            <Chip label={transferLabel(last,portal)}/>
+            <View style={s.row}><Text style={[s.sub,{color:p.blue}]}>Voir les envois</Text><Icon name="next" size={16} color={p.blue}/></View>
+          </Pressable>
+        </View>
+      </View>}
       {!!next.length && (
-        <View>
+        <View style={s.section}>
           <Section
             title="Au programme"
-            meta={next.length + (next.length === 1 ? " MISSION" : " MISSIONS")}
+            meta={next.length + (next.length === 1 ? " mission" : " missions")}
           />
-          {next.map((item) => (
-            <View key={item.id} style={styles.ruled}>
-              <MissionRow m={item} action={() => open(item.id)} />
-            </View>
-          ))}
+          <View style={[s.card, styles.agenda]}>
+            {next.map((item, index) => (
+              <View key={item.id} style={index > 0 && styles.ruled}>
+                <MissionRow m={item} action={() => open(item.id)} />
+              </View>
+            ))}
+          </View>
         </View>
       )}
       {!!corrections.length && (
@@ -136,7 +129,7 @@ export function MissionOverview({
               key={item.id}
               accessibilityRole="button"
               onPress={() => open(item.id)}
-              style={styles.correction}
+              style={({ pressed }) => [styles.correction, pressed && { opacity: 0.65 }]}
             >
               <Icon name="flag" color={p.rust} />
               <View style={s.grow}>
@@ -152,37 +145,32 @@ export function MissionOverview({
   );
 }
 const styles = StyleSheet.create({
-  photo: {
-    height: 146,
-    justifyContent: "flex-end",
-    alignItems: "flex-start",
-    padding: 12,
-    backgroundColor: p.grid,
+  empty: {alignItems:"center",paddingHorizontal:22,paddingVertical:22,gap:7},
+  featureCard: {
+    overflow:"hidden",
+    backgroundColor: p.white,
+    borderRadius: 18,
+    borderColor: p.line,
+    borderWidth: 1,
+    boxShadow: "0px 5px 18px rgba(20, 38, 67, 0.08)",
   },
-  photoLabel: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    backgroundColor: "#193247e8",
-    borderRadius: 5,
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-  },
-  feature: { backgroundColor: p.ink, padding: 16, gap: 10 },
+  feature: { padding: 16, paddingTop: 14, gap: 13 },
   featureTitle: {
-    fontFamily: "BarlowSemi",
-    fontSize: 32,
-    lineHeight: 35,
-    color: p.white,
+    fontSize: 24,
+    lineHeight: 29,
+    letterSpacing: -0.55,
+    fontWeight: "800",
+    color: p.ink,
   },
-  light: { color: "#d4dddb", fontSize: 13, lineHeight: 18 },
-  ruled: { borderBottomWidth: 1, borderColor: p.line },
+  progress: { color: p.quiet, fontSize: 12, fontWeight: "600" },
+  agenda: { paddingHorizontal: 13 },
+  ruled: { borderTopWidth: StyleSheet.hairlineWidth, borderColor: p.line },
   correction: {
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
     backgroundColor: p.peach,
-    borderRadius: 8,
+    borderRadius: 18,
     padding: 14,
   },
 });

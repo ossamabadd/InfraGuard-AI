@@ -2,6 +2,7 @@
   "expo": {
     "name": "InfraGuard Terrain",
     "slug": "infraguard-terrain",
+    "scheme": "infraguard",
     "icon": "./assets/icon.png",
     "version": "0.1.0",
     "orientation": "portrait",
@@ -21,7 +22,7 @@
     },
     "plugins": [
       "./plugins/withAndroidBuildCompatibility.cjs",
-      "expo-font",
+      "expo-background-task",
       [
         "expo-image-picker",
         {
@@ -39,6 +40,9 @@
       [
         "expo-build-properties",
         {
+          "android": {
+            "extraProguardRules": "# Room instantiates the WorkManager database by reflection on cold start.\n-keep class androidx.work.impl.WorkDatabase_Impl { public <init>(); }"
+          },
           "ios": {
             "extraPods": [
               {
@@ -49,7 +53,11 @@
             ]
           }
         }
-      ]
+      ],
+      ["expo-secure-store", {"faceIDPermission": "Confirmer votre identité pour reprendre une mission InfraGuard hors connexion.", "configureAndroidBackup": true}],
+      ["expo-local-authentication", {"faceIDPermission": "Confirmer votre identité pour reprendre une mission InfraGuard hors connexion."}],
+      "expo-web-browser",
+      "expo-sharing"
     ]
   }
 }

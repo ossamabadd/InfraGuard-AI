@@ -1,81 +1,78 @@
 import { chromium } from "playwright-core";
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
+import assert from "node:assert/strict";
 
-async function inspect(page) {
-  page.setDefaultTimeout(7000);
+await mkdir(".review/screens", { recursive: true });
+const browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL || "chrome" });
+try {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: "reduce" });
+  const ctx = page.context();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(String(error)));
+  page.setDefaultTimeout(9000);
   const button = (name) =>
     page.getByRole("button", { name, exact: typeof name === "string" });
   const tap = (name) => button(name).click();
-  const heading = (name) =>
-    page.getByRole("heading", { name, exact: true }).waitFor();
+  const heading = (name) => page.getByRole("heading", { name, exact: true }).waitFor();
   const tab = (name) => page.getByRole("tab", { name }).click();
-  const check = (condition, message) => {
-    if (!condition) throw Error(message);
-  };
-  const ctx = page.context();
-  const errors = [];
-  page.on("pageerror", (err) => errors.push(String(err)));
-  await page.setViewportSize({ width: 390, height: 844 });
+  const field = (name) => page.getByRole("textbox", { name, exact: true });
+  await page.goto(process.argv[2] || "http://127.0.0.1:8177");
+  await heading("Connexion");
+  await page.locator('img[src*="icon."]').first().waitFor({ state: "attached" });
+  await page.screenshot({ path: ".review/screens/connexion.png" });
+  await tap("Se connecter");
+  await page.getByText("Saisissez une adresse e-mail valide.").waitFor();
+  await tap("Créer un profil");
+  await heading("Inscription");
+  await page.screenshot({ path: ".review/screens/inscription.png" });
+  await tap("Créer mon profil");
+  await page.getByText("Saisissez votre nom.").waitFor();
+  await field("Nom complet").fill("Lina Terrain");
+  await field("Adresse e-mail").fill("lina@example.org");
+  await tap("Créer mon profil");
   await heading("Mes missions");
-  await tap("Profil de Salma");
-  await tap("Réinitialiser la démo");
-  await tap("Recommencer la démo");
-  await heading("Mes missions");
-  await page.screenshot({ path: ".review/screens/field-missions.png" });
-
-  await tap(/Coffret de jonction/);
-  check(
-    await page.getByText("Préparez le kit", { exact: false }).count(),
-    "Unprepared kit exposes history",
-  );
-  await tap("Préparer la mission");
-  await tap("Enregistrer le kit hors ligne");
-  await tap("Retour à la mission");
-  await tap(/05 novembre 2026/);
-  await heading("Inspection archivée");
-  await tab("Missions");
-
-  await tap("Reprendre la mission");
-  await tap("Ouvrir la checklist");
+  await heading("Aucune mission en cours");
+  await page.screenshot({ path: ".review/screens/empty-missions.png" });
+  await tab("Dossiers");
+  await heading("Aucun dossier");
+  await tab("Envois");
+  await heading("Aucun dossier terminé");
+  await tap("Ouvrir le profil");
+  await page.getByText("Lina Terrain", { exact: true }).waitFor();
+  await tap("Se déconnecter");
+  await heading("Connexion");
+  await field("Adresse e-mail").fill("new-visitor@example.net");
+  await field("Adresse e-mail").press("Enter");
+  await heading("Aucune mission en cours");
+  await tap("Nouvelle inspection");
+  await tap("Créer l’inspection");
+  await page.getByText(/Renseignez le nom/).waitFor();
+  await field("Nom de l’équipement").fill("Massif atelier");
+  await field("Référence").fill("AT-42");
+  await field("Zone").fill("Zone nord");
+  await tap("Créer l’inspection");
+  await heading("Massif atelier");
+  await tap("Démarrer l’inspection");
   await tap(/Surface du béton/);
   await tap("Défaut");
-  await page
-    .getByRole("textbox", { name: "Observation" })
-    .fill("Fissure en diagonale, face avant.");
+  await field("Observation").fill("Fissure sur la face avant.");
   await tap("Retour aux contrôles");
   await tap("Vérifier le dossier");
-  check(
-    await button("Terminer et préparer l’envoi").isDisabled(),
-    "Incomplete submission",
-  );
+  assert.ok(await button("Terminer sur cet appareil").isDisabled());
   await tap("Retour");
   await tap(/Surface du béton/);
   await tap("Ajouter une photo");
   const chooser = page.waitForEvent("filechooser");
   await tap("Choisir dans la galerie");
-  await (await chooser).setFiles("assets/sample-footing.png");
+  await (await chooser).setFiles("tests/fixtures/footing.png");
   await heading("Photo du terrain");
-  await button("Marquer un point sur la photo").click({
-    position: { x: 100, y: 80 },
-  });
-  await button("Annuler le dernier repère").waitFor();
+  await button("Marquer un point sur la photo").click({ position: { x: 100, y: 80 } });
   const ring = page.locator('svg circle[stroke="#ff6529"]');
-  check(
-    Math.abs(Number(await ring.getAttribute("cx")) - 100) < 2,
-    "Annotation horizontal position",
-  );
-  check(
-    Math.abs(Number(await ring.getAttribute("cy")) - 80) < 2,
-    "Annotation vertical position",
-  );
-  await tap("Utiliser la photo d’exemple");
-  await tap("Photo 1");
-  await page.screenshot({ path: ".review/screens/field-evidence.png" });
+  await ring.waitFor();
+  assert.ok(Math.abs(Number(await ring.getAttribute("cx")) - 100) < 2);
+  assert.ok(Math.abs(Number(await ring.getAttribute("cy")) - 80) < 2);
   await tap("Retour au contrôle");
-
-  await ctx.grantPermissions(["geolocation"], {
-    origin: new URL(page.url()).origin,
-  });
+  await ctx.grantPermissions(["geolocation"], { origin: new URL(page.url()).origin });
   await ctx.setGeolocation({ latitude: 31.04, longitude: -6.88, accuracy: 7 });
   await tap("Relever ma position");
   await page.getByText(/31,04000°.*± 7 m/).waitFor();
@@ -88,93 +85,54 @@ async function inspect(page) {
     await tap("Ouvrir la checklist");
     await tap(/Surface du béton/);
     await page.getByText(/31,04000°.*± 7 m/).waitFor();
-    check(
-      (await page
-        .getByRole("textbox", { name: "Observation" })
-        .inputValue()) === "Fissure en diagonale, face avant.",
-      "Lost observation",
-    );
+    assert.equal(await field("Observation").inputValue(), "Fissure sur la face avant.");
     await tap("Revoir et annoter");
-    await heading("Photo du terrain");
+    await page.locator('img[src^="blob:"]').first().waitFor({ state: "attached" });
     await button("Annuler le dernier repère").waitFor();
-    check(
-      (await page.locator('img[src^="blob:"]').count()) > 0,
-      "Offline imported photo unavailable",
-    );
     await tap("Retour au contrôle");
     await tap("Retour aux contrôles");
-    for (const name of [/Assise du massif/, /Évacuation des eaux/]) {
+    for (const name of [/Ancrage du support/, /Assise du massif/, /Évacuation des eaux/]) {
       await tap(name);
       await tap("Conforme");
       await tap("Retour aux contrôles");
     }
     await tap("Vérifier le dossier");
-    await tap("Terminer et préparer l’envoi");
+    await tap("Terminer sur cet appareil");
     await heading("Terminée localement");
-    await tap("Ouvrir les envois");
-    check(
-      await button("Simuler la réception").isDisabled(),
-      "Offline receipt enabled",
-    );
+    await tap("Voir les dossiers terminés");
+    await page.getByText(/importez-le dans Dossiers Expo/).waitFor();
+    await page.getByText("Sur cet appareil", { exact: true }).waitFor();
+    assert.equal(await page.getByText("En attente", { exact: true }).count(), 0);
   } finally {
     await ctx.setOffline(false);
   }
-  await tap("En ligne");
-  await button("Simuler un conflit").first().click();
-  await heading("Conflit de versions");
-  await tap("Conserver mon relevé et réessayer");
-  await tap("Simuler la réception");
-  await page.getByText("1 / 2", { exact: true }).waitFor();
-  await button("Simuler une interruption").first().click();
   await page.reload();
   await tab(/Envois/);
-  await page.getByText("1 / 2", { exact: true }).waitFor();
-  await tap("En ligne");
-  await tap("Reprendre le transfert");
-  await page.getByText("Aucun dossier en attente.", { exact: false }).waitFor();
-  await tap(/Massif de fondation.*En validation/);
-  await tap("Consulter le dossier");
-  await page.getByText("Photo 1 · 1 repère(s)").waitFor();
-  check(
-    !(await button("Modifier le contrôle").count()),
-    "Submitted dossier editable",
-  );
+  await page.getByText("Massif atelier", { exact: true }).waitFor();
   await tab("Dossiers");
-  await page
-    .getByRole("textbox", { name: "Rechercher un dossier" })
-    .fill("STR-08");
-  await tap("Approuvée");
-  await tap(/Support de modules/);
+  await field("Rechercher un dossier").fill("AT-42");
+  await tap(/Massif atelier/);
   await tap("Consulter le dossier");
-  check(
-    !(await button("Modifier le contrôle").count()),
-    "Approved dossier editable",
-  );
-  await tab("Missions");
-  await tap(/Fondation ouest/);
-  await tap("Rouvrir pour correction");
-  await heading("Contrôles terrain");
+  await page.getByText("Photo 1 · 1 repère", { exact: true }).waitFor();
+  assert.equal(await button("Modifier le contrôle").count(), 0);
+  const downloading = page.waitForEvent("download");
+  await tap("Exporter pour le portail");
+  const download = await downloading;
+  assert.match(download.suggestedFilename(), /^infraguard-.+\.json$/);
+  const exportedFile = await download.path();
+  const dossier = JSON.parse(await readFile(exportedFile, "utf8"));
+  assert.equal(dossier.version, 1);
+  assert.equal(dossier.title, "Massif atelier");
+  const proof = dossier.controls.find(control => control.answer === "Défaut");
+  assert.equal(proof.position.latitude, 31.04);
+  assert.equal(proof.photos[0].marks.length, 1);
+  assert.ok(proof.photos[0].base64.startsWith("/9j/"));
+  if (process.env.INFRAGUARD_EXPO_TEST_EXPORT) await download.saveAs(process.env.INFRAGUARD_EXPO_TEST_EXPORT);
   await tab("Missions");
   await page.setViewportSize({ width: 320, height: 700 });
-  check(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= window.innerWidth,
-    ),
-    "Horizontal overflow",
-  );
-  check(!errors.length, errors.join("\n"));
-  return "Passed preparation, validation, gallery, annotations, GPS, offline reload, outbox recovery, conflict, receipt, corrections, search and narrow layout.";
-}
-
-// A fresh browser context keeps the inspector's existing notebook separate from the fixture.
-await mkdir(".review/screens", { recursive: true });
-const browser = await chromium.launch({
-  channel: process.env.CHROME_CHANNEL || "chrome",
-});
-try {
-  const page = await browser.newPage();
-  await page.goto(process.argv[2] || "http://localhost:8177");
-  console.log(await inspect(page));
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  assert.deepEqual(errors, []);
+  console.log("Passed local inspection, offline reload, and Expo dossier export with annotated photo and GPS.");
 } finally {
   await browser.close();
 }

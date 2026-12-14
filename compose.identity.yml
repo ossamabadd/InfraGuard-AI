@@ -1,0 +1,15 @@
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2
+    command: [start-dev, --import-realm, "--hostname=${KC_PUBLIC_URL:-http://localhost:8180}"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KC_BOOTSTRAP_ADMIN_USERNAME:-infraguard-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_BOOTSTRAP_ADMIN_PASSWORD:?Set KC_BOOTSTRAP_ADMIN_PASSWORD in your shell}
+    ports:
+      - "127.0.0.1:8180:8080"
+    volumes:
+      - ./app/backend/identity/infraguard-realm.json:/opt/keycloak/data/import/infraguard-realm.json:ro
+      - infraguard_identity:/opt/keycloak/data
+
+volumes:
+  infraguard_identity:

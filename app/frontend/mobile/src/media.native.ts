@@ -1,5 +1,6 @@
 import { Directory, File, Paths } from "expo-file-system";
 import type { ImagePickerAsset } from "expo-image-picker";
+import { storedFile, writeStoredFile } from "./storage.native";
 
 const folder = () => new Directory(Paths.document, "inspection-photos");
 function localFile(key: string) {
@@ -17,11 +18,17 @@ export async function keepPhoto(asset: ImagePickerAsset, id: string) {
   const target = localFile(name);
   await source.copy(target);
   if (!target.size) throw Error("Photo vide");
+  await writeStoredFile("photo:" + name, await target.base64());
   return name;
 }
 export async function photoUri(key: string): Promise<string> {
   const file = localFile(key);
-  if (!file.exists) throw Error("Photo introuvable");
+  if (!file.exists) {
+    const content = await storedFile("photo:" + key);
+    if (!content) throw Error("Photo introuvable");
+    folder().create({ intermediates: true, idempotent: true });
+    await file.write(content, {encoding: "base64"});
+  }
   return file.uri;
 }
 export function releaseUri(_uri: string) {
@@ -29,5 +36,6 @@ export function releaseUri(_uri: string) {
 }
 export async function discardPhoto(key: string) {
   const file = localFile(key);
+  await writeStoredFile("photo:" + key);
   if (file.exists) file.delete();
 }

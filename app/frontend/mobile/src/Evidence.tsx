@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
+  ActivityIndicator,
   Image,
   Platform,
   Pressable,
@@ -14,19 +15,19 @@ import { discardPhoto, keepPhoto, photoUri, releaseUri } from "./media";
 import { Icon } from "./Art";
 import { Button, Info, Option, Section, Title, p, s } from "./ui";
 
-const sample = require("../assets/sample-footing.png");
-
-function PhotoView({
+export function PhotoView({
   photo,
   addMark,
 }: {
-  photo: Photo;
+  photo: Pick<Photo,"file"|"marks"> & Partial<Pick<Photo,"width"|"height">>;
   addMark?: (mark: Mark) => void;
 }) {
   const [uri, setUri] = useState<string>();
   const [missing, setMissing] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   const [available, setAvailable] = useState(0);
   const [size, setSize] = useState({ width: 0, height: 0 });
+  const [intrinsic, setIntrinsic] = useState<number>();
   useEffect(() => {
     let active = true;
     let localUri: string | undefined;
@@ -53,7 +54,7 @@ function PhotoView({
         text="Photo indisponible sur cet appareil. Rattachez le fichier depuis la galerie."
       />
     );
-  const ratio = photo.width / photo.height;
+  const ratio = intrinsic ?? (photo.width && photo.height ? photo.width / photo.height : 1);
   return (
     <View
       onLayout={(e) => setAvailable(e.nativeEvent.layout.width)}
@@ -63,13 +64,25 @@ function PhotoView({
         onLayout={(e) => setSize(e.nativeEvent.layout)}
         style={{ width: Math.min(available, 420 * ratio), aspectRatio: ratio }}
       >
-        {(!photo.file || uri) && (
+        {uri && (
           <Image
             accessibilityLabel="Preuve photographique"
-            source={photo.file ? { uri } : sample}
+            source={{ uri }}
             style={[StyleSheet.absoluteFill, { width: "100%", height: "100%" }]}
             resizeMode="contain"
+            onLoad={event => {
+              const {width, height} = event.nativeEvent.source ?? {};
+              if (width > 0 && height > 0) setIntrinsic(width/height);
+              setLoaded(true);
+            }}
             onError={() => setMissing(true)}
+          />
+        )}
+        {!loaded && (
+          <ActivityIndicator
+            accessibilityLabel="Chargement de la photo"
+            color={p.blue}
+            style={StyleSheet.absoluteFill}
           />
         )}
         <View pointerEvents="none" style={StyleSheet.absoluteFill}>
@@ -87,7 +100,7 @@ function PhotoView({
             ))}
           </Svg>
         </View>
-        {addMark && (
+        {addMark && loaded && (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Marquer un point sur la photo"
@@ -120,19 +133,18 @@ export function PhotoReport({ photo, index }: { photo: Photo; index: number }) {
     <View style={{ gap: 5 }}>
       <PhotoView photo={photo} />
       <Text style={s.sub}>
-        {photo.file ? "Photo " + (index + 1) : "Photo d’exemple"} ·{" "}
-        {photo.marks.length} repère(s)
+        Photo {index + 1} ·{" "}
+        {photo.marks.length === 0 ? "Aucun repère" : photo.marks.length + (photo.marks.length === 1 ? " repère" : " repères")}
       </Text>
     </View>
   );
 }
 type Props = {
   control: Control;
-  allowSample: boolean;
   save: (edit: (old: Control) => Partial<Control>) => Promise<boolean>;
   back: () => void;
 };
-export function Evidence({ control, allowSample, save, back }: Props) {
+export function Evidence({ control, save, back }: Props) {
   const [selected, select] = useState(control.photos[0]?.id);
   const [issue, setIssue] = useState("");
   const [busy, setBusy] = useState(false);
@@ -148,6 +160,10 @@ export function Evidence({ control, allowSample, save, back }: Props) {
     control.photos.find((item) => item.id === selected) ?? control.photos[0];
   async function capture(camera: boolean) {
     if (picking.current) return;
+    if (control.photos.length >= 20) {
+      setIssue("Vous pouvez joindre jusqu’à 20 photos par contrôle.");
+      return;
+    }
     picking.current = true;
     setBusy(true);
     setIssue("");
@@ -225,7 +241,7 @@ export function Evidence({ control, allowSample, save, back }: Props) {
       {photo ? (
         <View style={[s.card, s.inner]}>
           <Section
-            title={photo.file ? "Photo du terrain" : "Photo d’exemple"}
+            title="Photo du terrain"
             meta={
               String(control.photos.indexOf(photo) + 1) +
               " / " +
@@ -235,11 +251,14 @@ export function Evidence({ control, allowSample, save, back }: Props) {
           <PhotoView
             key={photo.id}
             photo={photo}
-            addMark={(point) => mark((marks) => [...marks, point])}
+            addMark={(point) => photo.marks.length < 100
+              ? mark((marks) => [...marks, point])
+              : setIssue("Vous pouvez placer jusqu’à 100 repères par photo.")}
           />
           <Text style={s.sub}>
-            Touchez la photo pour entourer un défaut. {photo.marks.length}{" "}
-            repère(s).
+            {photo.marks.length === 0 ? "Touchez la photo pour entourer un défaut." :
+              photo.marks.length === 1 ? "1 repère ajouté. Touchez la photo pour en ajouter un autre." :
+                photo.marks.length + " repères ajoutés."}
           </Text>
           {control.photos.length > 1 && (
             <View style={styles.options}>
@@ -297,31 +316,6 @@ export function Evidence({ control, allowSample, save, back }: Props) {
           disabled={busy}
           action={() => void capture(false)}
         />
-        {allowSample && !control.photos.some((item) => !item.file) && (
-          <Button
-            secondary
-            label="Utiliser la photo d’exemple"
-            icon="plus"
-            disabled={busy}
-            action={() => {
-              const id = "sample-" + Date.now().toString(36);
-              select(id);
-              void save((c) => ({
-                photos: [
-                  ...c.photos,
-                  {
-                    id,
-                    file: null,
-                    width: 1672,
-                    height: 941,
-                    marks: [],
-                    received: false,
-                  },
-                ],
-              }));
-            }}
-          />
-        )}
       </View>
       <Button label="Retour au contrôle" icon="check" secondary action={back} />
     </>

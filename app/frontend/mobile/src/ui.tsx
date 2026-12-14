@@ -1,6 +1,5 @@
 import React from "react";
 import {
-  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -11,18 +10,21 @@ import { Drawing, Icon, type IconName } from "./Art";
 import { type Mission } from "./model";
 
 export const p = {
-  ink: "#193247",
-  quiet: "#52636c",
-  paper: "#faf8f1",
-  white: "#fffdf7",
-  line: "#d7d7ca",
-  orange: "#ff793d",
-  rust: "#a44320",
-  peach: "#fce9da",
-  green: "#365f50",
-  mint: "#e4eee4",
-  grid: "#eeebdc",
-  gray: "#eaece5",
+  ink: "#173346",
+  quiet: "#506772",
+  paper: "#f4f7f7",
+  white: "#ffffff",
+  line: "#d8e3e5",
+  blue: "#0b6467",
+  tint: "#e0f1ef",
+  rust: "#9c3d16",
+  peach: "#fff0e5",
+  green: "#12684f",
+  mint: "#ddf4e9",
+  grid: "#e9f1f2",
+  gray: "#e8eef0",
+  orange: "#ff783c",
+  navy: "#173b4d",
 };
 export const s = StyleSheet.create({
   row: { flexDirection: "row", alignItems: "center", gap: 9 },
@@ -37,39 +39,55 @@ export const s = StyleSheet.create({
     backgroundColor: p.white,
     borderColor: p.line,
     borderWidth: 1,
-    borderRadius: 13,
+    borderRadius: 18,
     overflow: "hidden",
   },
   inner: { padding: 16, gap: 12 },
-  body: { color: p.ink, fontSize: 15, lineHeight: 22 },
-  sub: { color: p.quiet, fontSize: 13, lineHeight: 19 },
+  body: { color: p.ink, fontSize: 16, lineHeight: 24 },
+  sub: { color: p.quiet, fontSize: 14, lineHeight: 20 },
   title: {
-    fontFamily: "BarlowBold",
-    fontSize: 44,
-    lineHeight: 47,
+    fontSize: 30,
+    lineHeight: 36,
+    letterSpacing: -0.9,
+    fontWeight: "700",
     color: p.ink,
   },
   heading: {
-    fontFamily: "BarlowSemi",
-    fontSize: 26,
-    lineHeight: 30,
+    fontSize: 19,
+    lineHeight: 24,
+    letterSpacing: -0.45,
+    fontWeight: "700",
+    flexShrink: 1,
     color: p.ink,
   },
   bold: { fontSize: 16, fontWeight: "700", color: p.ink },
   mono: {
-    fontFamily: Platform.select({
-      ios: "Menlo",
-      android: "monospace",
-      default: "monospace",
-    }),
-    fontSize: 10,
-    letterSpacing: 1,
-    fontWeight: "600",
+    flexShrink: 1,
+    fontSize: 11,
+    letterSpacing: 0.65,
+    fontWeight: "700",
     color: p.quiet,
   },
   hit: { minHeight: 44, justifyContent: "center" },
   line: { height: 1, backgroundColor: p.line },
   grow: { flex: 1, minWidth: 0 },
+  input: {
+    minHeight: 48,
+    paddingHorizontal: 13,
+    paddingVertical: 9,
+    borderWidth: 1,
+    borderColor: p.line,
+    borderRadius: 13,
+    backgroundColor: p.white,
+  },
+  segment: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 4,
+    backgroundColor: p.gray,
+    borderRadius: 15,
+    padding: 4,
+  },
 });
 export function Micro({
   children,
@@ -88,7 +106,7 @@ export function Title({
 }) {
   return (
     <View style={{ gap: 5 }}>
-      {over && <Micro color={p.rust}>{over}</Micro>}
+      {over && <Micro color={p.blue}>{over}</Micro>}
       <Text accessibilityRole="header" style={s.title}>
         {title}
       </Text>
@@ -119,86 +137,83 @@ export function Button({
   secondary?: boolean;
   disabled?: boolean;
 }) {
+  const color = secondary ? p.blue : p.white;
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityState={{ disabled }}
       disabled={disabled}
       onPress={action}
-      style={({ pressed }) => [
-        {
-          flexDirection: "row",
-          justifyContent: "space-between",
-          alignItems: "center",
-          paddingHorizontal: 16,
-          minHeight: 48,
-          borderRadius: 7,
-          backgroundColor: secondary ? p.white : p.orange,
-          borderWidth: 1,
-          borderColor: secondary ? p.line : p.orange,
-          opacity: disabled ? 0.45 : pressed ? 0.75 : 1,
-        },
-      ]}
+      style={({ pressed }) => ({
+        flexDirection: "row",
+        justifyContent: "center",
+        alignItems: "center",
+        gap: 10,
+        paddingHorizontal: 13,
+        paddingVertical: 12,
+        minHeight: 50,
+        borderRadius: 13,
+        backgroundColor: secondary ? p.tint : p.blue,
+        opacity: disabled ? 0.52 : pressed ? 0.76 : 1,
+      })}
     >
-      <Text style={[s.bold, { fontSize: 15, flexShrink: 1 }]}>{label}</Text>
-      <Icon name={icon} size={18} />
+      <Text style={[s.bold, { color, flexShrink: 1, textAlign: "center" }]}>{label}</Text>
+      <Icon name={icon} color={color} size={18} />
     </Pressable>
   );
 }
 export function Chip({ label }: { label: string }) {
   const hot = [
-    "En cours",
+    "En échec",
     "À corriger",
     "En attente",
     "En conflit",
     "Défaut",
   ].includes(label);
-  const good = ["À jour", "Conforme", "Synchronisé", "Approuvée"].includes(
+  const good = ["À jour", "Conforme", "Synchronisé", "Approuvée", "Clôturée", "Sur cet appareil"].includes(
     label,
   );
-  const color = hot ? p.rust : good ? p.green : p.quiet;
+  const active = ["En cours", "En transfert", "En validation", "En vérification"].includes(label);
+  const color = hot ? p.rust : good ? p.green : active ? p.blue : p.quiet;
   return (
     <View
       style={{
         flexDirection: "row",
         alignItems: "center",
         gap: 5,
-        backgroundColor: hot ? p.peach : good ? p.mint : p.gray,
-        paddingHorizontal: 8,
-        paddingVertical: 4,
-        borderRadius: 4,
+        backgroundColor: hot ? p.peach : good ? p.mint : active ? p.tint : p.gray,
+        paddingHorizontal: 9,
+        paddingVertical: 5,
+        borderRadius: 30,
         alignSelf: "flex-start",
+        flexShrink: 1,
       }}
     >
-      <View
-        style={{ width: 5, height: 5, borderRadius: 5, backgroundColor: color }}
-      />
-      <Text style={{ color, fontWeight: "600", fontSize: 11 }}>{label}</Text>
+      <View style={{ width: 6, height: 6, borderRadius: 5, backgroundColor: color }} />
+      <Text style={{ color, fontWeight: "700", fontSize: 12, flexShrink: 1 }}>{label}</Text>
     </View>
   );
 }
 export function Bar({
   value,
   total,
-  dark,
+  label = "Progression des contrôles",
 }: {
   value: number;
   total: number;
-  dark?: boolean;
+  label?: string;
 }) {
+  const progress = total > 0 ? (value / total) * 100 : 0;
   return (
-    <View style={{ flexDirection: "row", gap: 4 }}>
-      {Array.from({ length: total }, (_, i) => (
-        <View
-          key={i}
-          style={{
-            flex: 1,
-            height: 4,
-            borderRadius: 2,
-            backgroundColor: i < value ? p.orange : dark ? "#516674" : p.line,
-          }}
-        />
-      ))}
+    <View
+      accessibilityRole="progressbar"
+      accessibilityLabel={label}
+      aria-valuemin={0}
+      aria-valuenow={value}
+      aria-valuemax={total}
+      style={{ height: 6, borderRadius: 3, backgroundColor: p.gray, overflow: "hidden" }}
+    >
+      <View style={{ height: "100%", width: `${progress}%`, borderRadius: 3, backgroundColor: p.blue }} />
     </View>
   );
 }
@@ -214,14 +229,33 @@ export function Info({
       style={{
         flexDirection: "row",
         gap: 10,
-        backgroundColor: p.grid,
-        borderRadius: 8,
-        padding: 13,
+        backgroundColor: icon === "alert" ? p.peach : p.grid,
+        borderRadius: 13,
+        padding: 14,
         alignItems: "flex-start",
       }}
     >
-      <Icon name={icon} size={19} />
+      <Icon name={icon} size={19} color={icon === "alert" ? p.rust : p.blue} />
       <Text style={[s.sub, s.grow, { color: p.ink }]}>{text}</Text>
+    </View>
+  );
+}
+export function EmptyState({
+  title,
+  text,
+  icon,
+}: {
+  title: string;
+  text: string;
+  icon: IconName;
+}) {
+  return (
+    <View style={[s.card, s.inner, { paddingVertical: 27, alignItems: "center" }]}>
+      <View style={{ width: 54, height: 54, borderRadius: 19, backgroundColor: p.tint, alignItems: "center", justifyContent: "center" }}>
+        <Icon name={icon} size={26} color={p.blue} />
+      </View>
+      <Text accessibilityRole="header" style={[s.heading, { textAlign: "center" }]}>{title}</Text>
+      <Text style={[s.sub, { textAlign: "center" }]}>{text}</Text>
     </View>
   );
 }
@@ -247,15 +281,15 @@ export function Entry({
         { paddingVertical: 14, opacity: pressed ? 0.65 : 1 },
       ]}
     >
-      <View style={{ width: 32 }}>
-        <Icon name={icon} />
+      <View style={{ width: 36, height: 36, borderRadius: 11, alignItems: "center", justifyContent: "center", backgroundColor: icon === "check" ? p.mint : p.tint }}>
+        <Icon name={icon} size={18} color={icon === "check" ? p.green : p.blue} />
       </View>
       <View style={s.grow}>
         <Text style={s.bold}>{title}</Text>
         {sub && <Text style={s.sub}>{sub}</Text>}
       </View>
       {end && <Text style={s.sub}>{end}</Text>}
-      <Icon name="next" size={17} />
+      <Icon name="next" color={p.quiet} size={17} />
     </Pressable>
   );
 }
@@ -272,7 +306,7 @@ export function Plate({ m }: { m: Mission }) {
       }}
     >
       <View style={s.between}>
-        <Micro>{m.code} / VUE AXON.</Micro>
+        <Micro>{m.code}</Micro>
       </View>
       <View style={{ height: 136 }}>
         <Drawing kind={m.kind} />
@@ -294,7 +328,7 @@ export function MissionRow({ m, action }: { m: Mission; action: () => void }) {
         style={{
           width: 62,
           height: 62,
-          borderRadius: 6,
+          borderRadius: 13,
           backgroundColor: p.grid,
           overflow: "hidden",
           borderWidth: 1,
@@ -313,7 +347,7 @@ export function MissionRow({ m, action }: { m: Mission; action: () => void }) {
           {!m.prepared ? " · À préparer" : ""}
         </Text>
       </View>
-      <Icon name="next" size={17} />
+      <Icon name="next" color={p.quiet} size={17} />
     </Pressable>
   );
 }
@@ -321,31 +355,40 @@ export function Option({
   label,
   selected,
   action,
+  segmented = false,
 }: {
   label: string;
   selected: boolean;
   action: () => void;
+  segmented?: boolean;
 }) {
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityState={{ selected }}
       onPress={action}
-      style={{
-        borderRadius: 7,
-        backgroundColor: selected ? p.ink : p.white,
-        borderWidth: 1,
-        borderColor: selected ? p.ink : p.line,
-        paddingHorizontal: 12,
-        minHeight: 44,
-        justifyContent: "center",
-      }}
+      style={({ pressed }) => [
+        {
+          borderRadius: 12,
+          backgroundColor: selected ? (label === "Défaut" ? p.peach : segmented ? p.white : p.tint) : (segmented ? "transparent" : p.white),
+          borderWidth: segmented ? 0 : 1,
+          borderColor: selected ? p.blue : p.line,
+          paddingHorizontal: 10,
+          paddingVertical: 8,
+          minHeight: 44,
+          justifyContent: "center",
+          opacity: pressed ? 0.65 : 1,
+        },
+        segmented && { flexBasis: 74, flexGrow: 1, flexShrink: 1 },
+        segmented && selected && { boxShadow: "0px 1px 5px rgba(20, 38, 67, 0.15)" },
+      ]}
     >
       <Text
         style={{
-          color: selected ? p.white : p.ink,
-          fontWeight: "600",
-          fontSize: 13,
+          color: selected ? (label === "Défaut" ? p.rust : p.blue) : p.ink,
+          fontWeight: selected ? "700" : "600",
+          fontSize: 14,
+          textAlign: segmented ? "center" : "left",
         }}
       >
         {label}

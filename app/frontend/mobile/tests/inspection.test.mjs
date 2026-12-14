@@ -1,86 +1,62 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {
-  acknowledgeDemoStep,
-  complete,
-  enqueue,
-  initialMissions,
-  restoreMissions,
-} from "../src/model.ts";
+import { complete, createMission, enqueue, restoreMissions } from "../src/model.ts";
 
-test("existing photo marks, location and unsent observations survive the single-photo migration", () => {
-  const m = initialMissions().find((m) => m.id === "025");
-  const marks = [{ x: 0.2, y: 0.7 }];
-  m.controls[1] = {
-    title: "Surface",
-    prompt: "Vérifier",
-    note: "Fissure",
-    answer: "Défaut",
-    photo: true,
-    gps: true,
-    marks,
-  };
-  delete m.kit;
-  delete m.submission;
-  const [restored] = restoreMissions([m]);
-  assert.deepEqual(restored.controls[1].photos[0].marks, marks);
-  assert.equal(restored.controls[1].position.sample, true);
-  assert.equal(restored.controls[1].note, "Fissure");
-  assert.equal(restored.kit.history.length, 3);
-  assert.ok(restored.submission);
-  assert.deepEqual(restoreMissions([restored]), [restored]);
+const input = { title: "Support à inspecter", code: "SUP-01", zone: "Nord", kind: "footing" };
+
+test("an empty notebook and a new unfilled inspection round trip", () => {
+  assert.deepEqual(restoreMissions([]), []);
+  const mission = createMission(input);
+  assert.equal(mission.stage, "Affectée");
+  assert.deepEqual(mission.kit.history, []);
+  assert.ok(mission.controls.every((control) => !control.answer && !control.note && !control.photos.length));
+  assert.deepEqual(restoreMissions(JSON.parse(JSON.stringify([mission])))[0].id, mission.id);
 });
 
-test("submission requires a prepared mission, a response, and a description and photo for defects", () => {
-  const m = initialMissions()[0];
-  assert.strictEqual(enqueue(m), m);
-  const defect = {
-    ...m.controls[1],
-    answer: "Défaut",
-    note: "Fissure",
-    photos: [],
+test("migration removes untouched examples and keeps user evidence as a local draft", () => {
+  const sample = {
+    ...createMission({ ...input, code: "FND-03" }),
+    id: "025",
+    stage: "Terminée localement",
+    transfer: "En attente",
+    submission: "025-r1",
+    kit: { version: "2.1", history: [{ author: "Exemple", date: "01/01", note: "Exemple" }] },
   };
+  for (const control of sample.controls) control.answer = "Conforme";
+  sample.controls[1] = {
+    ...sample.controls[1],
+    answer: "Défaut",
+    note: "Fissure oblique sur la face avant du massif.",
+    photos: [{ id: "mock", file: null, width: 20, height: 10, marks: [], received: false }],
+    position: { latitude: 1, longitude: 1, accuracy: 5, timestamp: 1, sample: true },
+  };
+  assert.deepEqual(restoreMissions([sample]), []);
+  const realPhoto = { ...sample.controls[1].photos[0], id: "real", file: "field.png" };
+  sample.controls[1].photos.push(realPhoto);
+  sample.controls[1].note = "Observation saisie";
+  const [draft] = restoreMissions([sample]);
+  assert.equal(draft.stage, "En cours");
+  assert.equal(draft.id, "local-025");
+  assert.equal(draft.submission, undefined);
+  assert.deepEqual(draft.kit.history, []);
+  assert.deepEqual(draft.controls[1].photos, [realPhoto]);
+  assert.equal(draft.controls[1].position, undefined);
+  assert.equal(draft.controls[1].note, "Observation saisie");
+  assert.deepEqual(restoreMissions([draft]), [draft]);
+});
+
+test("completion requires a prepared checklist and evidence for defects", () => {
+  const mission = createMission(input);
+  assert.strictEqual(enqueue(mission), mission);
+  const defect = { ...mission.controls[0], answer: "Défaut", note: "Fissure" };
   assert.equal(complete(defect), false);
-  const photos = initialMissions().at(-1).controls[1].photos;
+  const photos = [{ id: "real", file: "photo.png", width: 200, height: 100, marks: [], received: false }];
   assert.equal(complete({ ...defect, photos, note: " " }), false);
-  m.controls = [{ ...defect, photos }];
-  const unprepared = { ...m, prepared: false };
+  mission.controls = [{ ...defect, photos }];
+  const unprepared = { ...mission, prepared: false };
   assert.strictEqual(enqueue(unprepared), unprepared);
-  const entry = enqueue(m);
+  const entry = enqueue(mission);
   assert.equal(entry.stage, "Terminée localement");
   assert.equal(entry.transfer, "En attente");
   assert.strictEqual(enqueue(entry), entry);
-});
-
-test("interruption preserves photo receipts and operation identity across restart", () => {
-  let m = initialMissions().at(-1);
-  m.controls[1].photos.push({ ...m.controls[1].photos[0], id: "second" });
-  m = acknowledgeDemoStep({ ...m, transfer: "En transfert" });
-  assert.deepEqual(
-    m.controls[1].photos.map((p) => p.received),
-    [true, false],
-  );
-  const [recovered] = restoreMissions(JSON.parse(JSON.stringify([m])));
-  assert.equal(recovered.transfer, "En échec");
-  assert.strictEqual(acknowledgeDemoStep(recovered), recovered);
-  m = acknowledgeDemoStep({ ...recovered, transfer: "En transfert" });
-  assert.equal(m.stage, "Terminée localement");
-  assert.deepEqual(
-    m.controls[1].photos.map((p) => p.received),
-    [true, true],
-  );
-  const receipt = acknowledgeDemoStep(m);
-  assert.equal(receipt.stage, "En validation");
-  assert.equal(receipt.submission, recovered.submission);
-  assert.equal(receipt.revision, recovered.revision + 1);
-  assert.strictEqual(acknowledgeDemoStep(receipt), receipt);
-});
-
-test("late receipts cannot mutate a conflicting or approved inspection", () => {
-  const pending = initialMissions().at(-1);
-  const conflict = { ...pending, transfer: "En conflit" };
-  assert.strictEqual(acknowledgeDemoStep(conflict), conflict);
-  const approved = initialMissions().find((m) => m.stage === "Approuvée");
-  assert.strictEqual(acknowledgeDemoStep(approved), approved);
-  assert.strictEqual(enqueue(approved), approved);
 });

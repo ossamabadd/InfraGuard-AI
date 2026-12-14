@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   BackHandler,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -12,24 +13,34 @@ import {
 } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
-import { useFonts } from "expo-font";
-import { BarlowCondensed_700Bold } from "@expo-google-fonts/barlow-condensed/700Bold";
-import { BarlowCondensed_600SemiBold } from "@expo-google-fonts/barlow-condensed/600SemiBold";
 import { useNotebook } from "./src/useNotebook";
+import { ConnectedField, canOpenConnectedField, LockedFieldSync } from "./src/ConnectedField";
+import { Access, useLocalSession, type LocalProfile } from "./src/Access";
 import { MissionOverview } from "./src/MissionOverview";
+import { NewMission } from "./src/NewMission";
+import {
+  ScreenTransition,
+  TabBar,
+  tabs,
+  useReducedMotion,
+  type Direction,
+  type Tab,
+} from "./src/Navigation";
 import { Outbox } from "./src/Outbox";
+import { SyncStatus, transferLabel, type FieldNotice } from "./src/SyncStatus";
+import { ExportDossierButton } from "./src/ExportDossierButton";
+import { dossierExport } from "./src/dossierExport";
+import { usePortalSync } from "./src/usePortalSync";
 import { PositionField, positionLabel } from "./src/PositionField";
 import { photoUri, releaseUri } from "./src/media";
-import { Brand, Icon, type IconName } from "./src/Art";
+import { Brand, Icon } from "./src/Art";
 import {
   complete,
   count,
   editable,
-  acknowledgeDemoStep,
+  equipmentTypes,
   enqueue,
   fieldKit,
-  initialMissions,
-  site,
   type Answer,
   type Control,
   type Mission,
@@ -38,6 +49,7 @@ import {
   Bar,
   Button,
   Chip,
+  EmptyState,
   Entry,
   Field,
   Info,
@@ -53,11 +65,9 @@ import {
 import { Evidence, PhotoReport } from "./src/Evidence";
 
 type Screen =
-  | "missions"
-  | "reports"
-  | "queue"
+  | Tab
   | "profile"
-  | "welcome"
+  | "new"
   | "detail"
   | "history"
   | "checklist"
@@ -65,28 +75,78 @@ type Screen =
   | "evidence"
   | "summary"
   | "receipt"
-  | "prepare"
-  | "conflict"
-  | "reset";
+  | "prepare";
 type Route = { screen: Screen; id?: string; index?: number };
-const tabs: { screen: Screen; title: string; icon: IconName }[] = [
-  { screen: "missions", title: "Missions", icon: "book" },
-  { screen: "reports", title: "Dossiers", icon: "files" },
-  { screen: "queue", title: "Envois", icon: "sync" },
-];
 export default function App() {
-  const [fonts, error] = useFonts({
-    BarlowBold: BarlowCondensed_700Bold,
-    BarlowSemi: BarlowCondensed_600SemiBold,
-  });
   return (
-    <SafeAreaProvider>{(fonts || error) && <Notebook />}</SafeAreaProvider>
+    <SafeAreaProvider>
+      <SessionGate />
+    </SafeAreaProvider>
   );
 }
-function Notebook() {
+function SessionGate() {
+  const session = useLocalSession();
+  const [field, setField] = useState<"closed"|"shown"|"hidden">("closed");
+  const [fieldNotice, setFieldNotice] = useState<FieldNotice>();
+  const connectField = canOpenConnectedField ? () => setField("shown") : undefined;
+  return <>
+    {session.profile ? (
+    <Notebook
+      hidden={field==="shown"}
+      profile={session.profile}
+      signOut={() => { setField("closed"); void session.update(null); }}
+      sessionIssue={session.issue}
+      signingOut={session.saving}
+      connectField={connectField}
+      fieldNotice={fieldNotice}
+    />
+  ) : field!=="shown" && (
+    <View style={styles.desk}>
+      <SafeAreaView style={styles.page}>
+        <StatusBar style="dark" />
+        {session.profile === undefined ? (
+          <Text style={[s.sub, { padding: 20 }]}>Ouverture de la session…</Text>
+        ) : (
+          <Access
+            connectField={connectField}
+            fieldNotice={fieldNotice}
+            enter={(profile) => void session.update(profile)}
+            issue={session.issue}
+            saving={session.saving}
+          />
+        )}
+      </SafeAreaView>
+    </View>
+  )}
+  {field!=="closed" && <ConnectedField hidden={field==="hidden"} leave={()=>setField(session.profile?"hidden":"closed")} />}
+  {field==="closed" && canOpenConnectedField && !session.saving && <LockedFieldSync notify={setFieldNotice}/>}
+  </>;
+}
+function Notebook({
+  hidden,
+  profile,
+  signOut,
+  sessionIssue,
+  signingOut,
+  connectField,
+  fieldNotice,
+}: {
+  hidden: boolean;
+  profile: LocalProfile;
+  signOut: () => void;
+  sessionIssue: string;
+  signingOut: boolean;
+  connectField?: () => void;
+  fieldNotice?: FieldNotice;
+}) {
   const { missions, change, ready, storageIssue, retry } = useNotebook();
-  const [stack, setStack] = useState<Route[]>([{ screen: "missions" }]);
-  const [online, setOnline] = useState(false);
+  const portal = usePortalSync(profile.sessionId, ready && !signingOut && !storageIssue, change);
+  const [stack, setStack] = useState<[Route & { screen: Tab }, ...Route[]]>([
+    { screen: "missions" },
+  ]);
+  const [direction, setDirection] = useState<Direction>();
+  const [keyboardVisible, setKeyboardVisible] = useState(false);
+  const reducedMotion = useReducedMotion();
   const [reportFilter, setReportFilter] = useState("Tous");
   const [search, setSearch] = useState("");
   const [submitIssue, setSubmitIssue] = useState("");
@@ -95,69 +155,53 @@ function Notebook() {
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const current = stack[stack.length - 1];
   const { screen } = current;
-  const m = missions.find((item) => item.id === current.id) ?? missions[0];
-  const index = current.index ?? 0,
-    c = m.controls[index];
-  const queued = missions.filter(
-    (item) => item.stage === "Terminée localement",
+  const mission = missions.find((item) => item.id === current.id);
+  const displayName = profile.name ?? profile.email.split("@")[0];
+  const initials = displayName.trim().split(/\s+/).slice(0, 2)
+    .map((part) => Array.from(part)[0]).join("").toLocaleUpperCase("fr-FR");
+  const pending = missions.filter(
+    item => item.stage === "Terminée localement" && !item.portalReceipt && (item.destination || item.uploadIssue),
   );
   const isRoot = tabs.some((t) => t.screen === screen);
   useEffect(() => {
-    if (!ready || !online || storageIssue) return;
-    const active = missions.find((item) => item.transfer === "En transfert");
-    if (!active) return;
-    let cancelled = false;
-    const timer = setTimeout(async () => {
-      const pending = active.controls
-        .flatMap((c) => c.photos)
-        .find((p) => !p.received);
-      let available = true;
-      if (pending?.file) {
-        try {
-          releaseUri(await photoUri(pending.file));
-        } catch {
-          available = false;
-        }
-      }
-      if (!cancelled)
-        void change((list) =>
-          list.map((item) =>
-            item.id === active.id && item.transfer === "En transfert"
-              ? available
-                ? acknowledgeDemoStep(item)
-                : { ...item, transfer: "En échec" }
-              : item,
-          ),
-        );
-    }, 850);
+    if (Platform.OS === "web") return;
+    const ios = Platform.OS === "ios";
+    const show = Keyboard.addListener(ios ? "keyboardWillShow" : "keyboardDidShow", () => setKeyboardVisible(true));
+    const hide = Keyboard.addListener(ios ? "keyboardWillHide" : "keyboardDidHide", () => setKeyboardVisible(false));
     return () => {
-      cancelled = true;
-      clearTimeout(timer);
+      show.remove();
+      hide.remove();
     };
-  }, [missions, online, ready, storageIssue, change]);
+  }, []);
   useEffect(() => {
     routeVersion.current++;
     setSubmitIssue("");
     scroll.current?.scrollTo({ y: 0, animated: false });
   }, [screen, current.id, current.index]);
   useEffect(() => {
+    if (hidden) return;
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
       if (stack.length <= 1) return false;
-      setStack((old) => old.slice(0, -1));
+      back();
       return true;
     });
     return () => sub.remove();
-  }, [stack.length]);
+  }, [stack.length, hidden]);
   function go(next: Screen, id = current.id, i?: number) {
+    setDirection("forward");
     setStack((old) => [...old, { screen: next, id, index: i }]);
   }
-  function root(next: Screen) {
+  function root(next: Tab) {
+    if (stack.length === 1 && screen === next) {
+      scroll.current?.scrollTo({ y: 0, animated: !reducedMotion });
+      return;
+    }
+    setDirection("tab");
     setStack([{ screen: next }]);
   }
   function back() {
-    setStack((old) =>
-      old.length > 1 ? old.slice(0, -1) : [{ screen: "missions" }],
-    );
+    setDirection("back");
+    setStack(([first, ...rest]) => [first, ...rest.slice(0, -1)]);
   }
   function update(id: string, edit: (old: Mission) => Mission) {
     return change((list) =>
@@ -165,6 +209,8 @@ function Notebook() {
     );
   }
   function editControl(
+    m: Mission,
+    index: number,
     patch: Partial<Control> | ((old: Control) => Partial<Control>),
   ) {
     return update(m.id, (old) =>
@@ -181,7 +227,7 @@ function Notebook() {
         : old,
     );
   }
-  function start() {
+  function start(m: Mission) {
     if (m.stage === "Affectée" || m.stage === "À corriger")
       update(m.id, (old) => ({
         ...old,
@@ -190,29 +236,7 @@ function Notebook() {
       }));
     go("checklist", m.id);
   }
-  function synchronize() {
-    if (!online || storageIssue) return;
-    void change((list) =>
-      list.map((item) =>
-        item.stage === "Terminée localement" &&
-        (item.transfer === "En attente" || item.transfer === "En échec")
-          ? { ...item, transfer: "En transfert" }
-          : item,
-      ),
-    );
-  }
-  function connection(value: boolean) {
-    setOnline(value);
-    if (!value)
-      void change((list) =>
-        list.map((item) =>
-          item.transfer === "En transfert"
-            ? { ...item, transfer: "En échec" }
-            : item,
-        ),
-      );
-  }
-  async function finish() {
+  async function finish(m: Mission) {
     if (submitting || !editable(m)) return;
     const version = routeVersion.current;
     setSubmitting(true);
@@ -222,7 +246,21 @@ function Notebook() {
         if (photo.file) releaseUri(await photoUri(photo.file));
       }
       if (version !== routeVersion.current) return;
-      const saved = await update(m.id, enqueue);
+      const completed = enqueue(m);
+      if (completed.stage !== "Terminée localement") return;
+      let file: {id: string; content: string} | undefined;
+      if (Platform.OS !== "web") {
+        try { file = {id: m.id, content: (await dossierExport(completed)).content}; }
+        catch (error) {
+          if (version === routeVersion.current)
+            setSubmitIssue(error instanceof Error ? error.message : "Préparation du fichier impossible.");
+          return;
+        }
+      }
+      if (version !== routeVersion.current) return;
+      const saved = await change(rows => rows.map(item => item.id === m.id ? {...completed,
+        destination: portal.target, destinationName: portal.siteName, dossierFile: !!file} : item), file);
+      if (saved) portal.wake();
       if (saved && version === routeVersion.current) go("receipt", m.id);
     } catch {
       if (version === routeVersion.current)
@@ -236,26 +274,22 @@ function Notebook() {
   function openMission(id: string) {
     go("detail", id);
   }
-  const history = m.kit?.history ?? [];
   const progress = (item: Mission) =>
     `${count(item)} / ${item.controls.length} contrôles`;
-  function sectionContent() {
+  function missionContent(m: Mission) {
+    const index = current.index ?? 0;
+    const c = m.controls[index];
+    const history = m.kit?.history ?? [];
+    if ((screen === "control" || screen === "evidence") && !c) return unavailable();
+    if (screen === "history" && !history[index]) return unavailable();
     switch (screen) {
-      case "missions":
-        return (
-          <MissionOverview
-            missions={missions}
-            open={openMission}
-            reports={() => root("reports")}
-          />
-        );
       case "detail":
         return (
           <>
             <Title
-              over={"MISSION M-" + m.id}
+              over={equipmentTypes[m.kind].toLocaleUpperCase("fr") + " · " + m.code}
               title={m.title}
-              sub={site + " · " + m.zone}
+              sub={m.zone}
             />
             <View style={s.card}>
               <Plate m={m} />
@@ -264,7 +298,6 @@ function Notebook() {
                   <Micro>{m.code}</Micro>
                   <Chip label={m.stage} />
                 </View>
-                <Field label="Inspectrice" value="Salma El Idrissi" />
                 <Field
                   label="Checklist"
                   value={
@@ -283,12 +316,6 @@ function Notebook() {
                 />
               </View>
             </View>
-            {m.stage === "À corriger" && (
-              <Info
-                icon="flag"
-                text="Note du superviseur de démonstration : précisez l’état de surface et joignez une vue rapprochée."
-              />
-            )}
             <Button
               label={
                 !m.prepared
@@ -305,20 +332,19 @@ function Notebook() {
                 !m.prepared
                   ? go("prepare")
                   : editable(m) || m.stage === "À corriger"
-                    ? start()
+                    ? start(m)
                     : go("summary")
               }
             />
             <View>
               <Section
                 title="Dernières inspections"
-                meta={history.length + " DOSSIER(S)"}
+                meta={history.length ? String(history.length) : undefined}
               />
               {!m.prepared && (
-                <Text style={s.sub}>
-                  Préparez le kit pour consulter les archives de cet équipement.
-                </Text>
+                <Text style={s.sub}>Le kit hors ligne doit être préparé.</Text>
               )}
+              {m.prepared && !history.length && <Text style={s.sub}>Aucune inspection précédente.</Text>}
               {history.map((h, i) => (
                 <View style={styles.ruled} key={h.date}>
                   <Entry
@@ -344,11 +370,11 @@ function Notebook() {
               <Field label="Fiche équipement" value={m.code} />
               <Field
                 label="Checklist figée"
-                value={"Version " + (m.kit ?? fieldKit(m.kind)).version}
+                value={"Version " + (m.kit ?? fieldKit()).version}
               />
               <Field
                 label="Inspections précédentes"
-                value={(m.kit ?? fieldKit(m.kind)).history.length + " dossiers"}
+                value={String(history.length)}
               />
               <Field
                 label="Disponibilité"
@@ -359,7 +385,7 @@ function Notebook() {
               <Button label="Retour à la mission" action={back} />
             ) : (
               <>
-                <Info text="Enregistrez la fiche, la checklist et les archives du jeu d’exemple sur cet appareil." />
+                <Info text="Enregistrez la fiche équipement et la checklist sur cet appareil." />
                 <Button
                   icon="book"
                   label="Enregistrer le kit hors ligne"
@@ -367,7 +393,7 @@ function Notebook() {
                     update(m.id, (old) => ({
                       ...old,
                       prepared: true,
-                      kit: fieldKit(old.kind),
+                      kit: fieldKit(),
                     }));
                   }}
                 />
@@ -388,7 +414,7 @@ function Notebook() {
             <View style={[s.card, s.inner]}>
               <Field label="Équipement" value={m.title} />
               <Field label="Inspecteur" value={h.author} />
-              <Field label="Modèle" value="Inspection visuelle · v2.0" />
+              <Field label="Modèle" value={"Inspection visuelle · v" + (m.kit ?? fieldKit()).version} />
             </View>
             <Section title="Compte rendu" />
             <Text style={s.body}>{h.note}</Text>
@@ -459,13 +485,14 @@ function Notebook() {
             />
             <View style={s.section}>
               <Section title="Résultat" />
-              <View style={styles.wrap}>
+              <View style={s.segment}>
                 {(["Conforme", "Défaut", "Sans objet"] as Answer[]).map((a) => (
                   <Option
                     key={a}
                     label={a}
                     selected={c.answer === a}
-                    action={() => editControl({ answer: a })}
+                    segmented
+                    action={() => editControl(m, index, { answer: a })}
                   />
                 ))}
               </View>
@@ -478,9 +505,10 @@ function Notebook() {
               />
               <TextInput
                 accessibilityLabel="Observation"
+                maxLength={3000}
                 value={c.note}
                 multiline
-                onChangeText={(note) => editControl({ note })}
+                onChangeText={(note) => editControl(m, index, { note })}
                 placeholder="Saisir une observation…"
                 placeholderTextColor={p.quiet}
                 style={[s.body, styles.input]}
@@ -492,7 +520,7 @@ function Notebook() {
                 meta={c.answer === "Défaut" ? "REQUISE" : "FACULTATIVE"}
               />
               {!!c.photos.length && (
-                <Text style={s.sub}>{c.photos.length} photo(s) jointe(s)</Text>
+                <Text style={s.sub}>{c.photos.length === 1 ? "1 photo jointe" : c.photos.length + " photos jointes"}</Text>
               )}
               <Button
                 secondary
@@ -507,10 +535,16 @@ function Notebook() {
               key={m.id + "-" + index}
               value={c.position}
               save={(position) => {
-                void editControl({ position });
+                void editControl(m, index, { position });
               }}
             />
-            <Button label="Retour aux contrôles" icon="check" action={back} />
+            {complete(c) && index + 1 < m.controls.length && (
+              <Button label="Contrôle suivant" action={() => {
+                setDirection("forward");
+                setStack(([first,...rest]) => [first,...rest.slice(0,-1),{screen:"control",id:m.id,index:index+1}]);
+              }} />
+            )}
+            <Button secondary={complete(c) && index + 1 < m.controls.length} label="Retour aux contrôles" icon="check" action={back} />
           </>
         );
       case "evidence":
@@ -518,8 +552,7 @@ function Notebook() {
           <Evidence
             key={m.id + "-" + index}
             control={c}
-            allowSample={m.kind === "footing"}
-            save={editControl}
+            save={(patch) => editControl(m, index, patch)}
             back={back}
           />
         ) : (
@@ -534,20 +567,14 @@ function Notebook() {
         return (
           <>
             <Title
-              over={"DOSSIER M-" + m.id}
+              over={m.code + " · " + m.zone}
               title="Revue de l’inspection"
               sub={m.title}
             />
             <View style={[s.card, s.inner]}>
               <Field label="État du dossier" value={m.stage} />
-              <Field
-                label="État de l’envoi"
-                value={
-                  m.transfer === "Synchronisé"
-                    ? "Réception simulée"
-                    : m.transfer
-                }
-              />
+              <Field label="Stockage" value="Sur cet appareil" />
+              {m.stage === "Terminée localement" && <Field label="Envoi" value={transferLabel(m, portal)} />}
               <Field label="Contrôles complets" value={progress(m)} />
             </View>
             <Section title="Relevé terrain" />
@@ -588,20 +615,23 @@ function Notebook() {
                   label={
                     submitting
                       ? "Enregistrement…"
-                      : "Terminer et préparer l’envoi"
+                      : "Terminer sur cet appareil"
                   }
-                  icon="upload"
-                  disabled={!done || submitting || storageIssue}
-                  action={() => void finish()}
+                  icon="check"
+                  disabled={!done || submitting || storageIssue || portal.restoring || portal.busy}
+                  action={() => void finish(m)}
                 />
               </>
             ) : (
-              <Button
-                secondary
-                label="Voir les envois"
-                icon="sync"
-                action={() => root("queue")}
-              />
+              <>
+                {m.stage === "Terminée localement" && <ExportDossierButton mission={m} />}
+                <Button
+                  secondary
+                  label="Voir les dossiers terminés"
+                  icon="files"
+                  action={() => root("queue")}
+                />
+              </>
             )}
           </>
         );
@@ -613,15 +643,20 @@ function Notebook() {
               <Icon name="check" size={38} color={p.green} />
             </View>
             <Title
-              over={"DOSSIER M-" + m.id}
+              over={m.code + " · " + m.title}
               title="Terminée localement"
               sub="Les contrôles et les preuves sont enregistrés sur cet appareil."
             />
+            <Chip label={transferLabel(m, portal)} />
             <Info
-              icon="upload"
-              text="Le dossier reste en attente d’envoi. La simulation de réception le fera passer en validation."
+              icon={m.uploadIssue ? "alert" : "info"}
+              text={m.portalReceipt ? "Le portail a confirmé la réception du dossier." : m.uploadIssue ??
+                (portal.needsLogin ? "Reconnectez le compte du portail dans Envois." :
+                m.destination ? "Envoi automatique vers " + (m.destinationName || "le portail") + " dès le retour du Wi-Fi ou des données mobiles." :
+                "Ouvrez Envois pour consulter les options de transfert vers le portail.")}
             />
-            <Button label="Ouvrir les envois" action={() => root("queue")} />
+            <Button label="Voir les dossiers terminés" icon="files" action={() => root("queue")} />
+            {!m.destination && <ExportDossierButton mission={m} />}
             <Button
               secondary
               label="Retour aux missions"
@@ -629,10 +664,32 @@ function Notebook() {
             />
           </>
         );
+      default:
+        return unavailable();
+    }
+  }
+  function unavailable() {
+    return <EmptyState icon="files" title="Dossier indisponible" text="Revenez aux missions ou aux dossiers." />;
+  }
+  function sectionContent() {
+    switch (screen) {
+      case "missions":
+        return <MissionOverview missions={missions} open={openMission} create={() => go("new")}
+          connectField={connectField} fieldNotice={fieldNotice} portal={portal} queue={()=>root("queue")} />;
+      case "new":
+        return (
+          <NewMission
+            save={(created) => {
+              void change((list) => [...list, created]);
+              setDirection("forward");
+              setStack(([first]) => [first, { screen: "detail", id: created.id }]);
+            }}
+          />
+        );
       case "reports": {
-        const items = missions.filter(
+        const reports = missions.filter((item) => item.stage !== "Affectée");
+        const items = reports.filter(
           (item) =>
-            item.stage !== "Affectée" &&
             (reportFilter === "Tous" || item.stage === reportFilter) &&
             [item.code, item.title, item.zone, "M-" + item.id].some((value) =>
               value
@@ -645,327 +702,222 @@ function Notebook() {
             <Title
               over="CARNET D’INSPECTION"
               title="Mes dossiers"
-              sub="Retrouvez les inspections et les retours du superviseur."
+              sub="Retrouvez vos relevés et les inspections terminées."
             />
-            <TextInput
-              accessibilityLabel="Rechercher un dossier"
-              placeholder="Rechercher un dossier, un équipement…"
-              placeholderTextColor={p.quiet}
-              value={search}
-              onChangeText={setSearch}
-              style={[s.body, styles.search]}
-            />
-            <View style={styles.wrap}>
-              {[
-                "Tous",
-                "En cours",
-                "Terminée localement",
-                "En validation",
-                "À corriger",
-                "Approuvée",
-              ].map((a) => (
-                <Option
-                  key={a}
-                  label={a}
-                  selected={a === reportFilter}
-                  action={() => setReportFilter(a)}
-                />
-              ))}
-            </View>
-            <View style={s.section}>
-              {items.map((item) => (
-                <View key={item.id} style={[s.card, s.inner]}>
-                  <View style={s.between}>
-                    <Micro>DOSSIER M-{item.id}</Micro>
-                    <Chip label={item.stage} />
-                  </View>
-                  <MissionRow m={item} action={() => openMission(item.id)} />
+            {!reports.length ? (
+              <EmptyState icon="files" title="Aucun dossier" text="Les inspections commencées apparaîtront ici." />
+            ) : (
+              <>
+                <View style={styles.search}>
+                  <Icon name="search" color={p.quiet} size={18} />
+                  <TextInput
+                    accessibilityLabel="Rechercher un dossier"
+                    placeholder="Rechercher un dossier…"
+                    placeholderTextColor={p.quiet}
+                    value={search}
+                    onChangeText={setSearch}
+                    returnKeyType="search"
+                    style={[s.body, s.grow, styles.searchInput]}
+                  />
+                  {!!search && (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Effacer la recherche"
+                      onPress={() => setSearch("")}
+                      style={({ pressed }) => [styles.clearSearch, pressed && { opacity: 0.55 }]}
+                    >
+                      <Icon name="close" color={p.quiet} size={16} />
+                    </Pressable>
+                  )}
                 </View>
-              ))}
-              {!items.length && <Info text="Aucun dossier pour ce filtre." />}
-            </View>
+                <View style={styles.wrap}>
+                  {[
+                    "Tous",
+                    "En cours",
+                    "Terminée localement",
+                    "En validation",
+                    "À corriger",
+                    "Approuvée",
+                  ].filter(a=>a==="Tous" || reports.some(m=>m.stage===a) || a===reportFilter).map((a) => (
+                    <Option
+                      key={a}
+                      label={a}
+                      selected={a === reportFilter}
+                      action={() => setReportFilter(a)}
+                    />
+                  ))}
+                </View>
+                <View style={s.section}>
+                  {items.map((item) => (
+                    <View key={item.id} style={[s.card, s.inner]}>
+                      <View style={s.between}>
+                        <Micro>DOSSIER M-{item.id}</Micro>
+                        <Chip label={item.stage} />
+                      </View>
+                      <MissionRow m={item} action={() => openMission(item.id)} />
+                    </View>
+                  ))}
+                  {!items.length && <Info text="Aucun dossier pour ce filtre." />}
+                </View>
+              </>
+            )}
           </>
         );
       }
       case "queue":
-        return (
-          <Outbox
-            missions={missions}
-            online={online}
-            setOnline={connection}
-            update={update}
-            open={openMission}
-            conflict={(id) => go("conflict", id)}
-            synchronize={synchronize}
-            storageIssue={storageIssue}
-          />
-        );
-      case "conflict":
-        return (
-          <>
-            <Title
-              over={"RÉVISION  /  M-" + m.id}
-              title="Conflit de versions"
-              sub="Une modification distante a été simulée pour cet équipement."
-            />
-            <View style={[s.card, s.inner]}>
-              <Field label="Copie locale" value={"Révision " + m.revision} />
-              <Field
-                label="Copie distante"
-                value={"Révision " + (m.revision + 1)}
-              />
-              <Text style={s.sub}>
-                Le commentaire du superviseur a changé. Les observations et
-                photos terrain sont conservées.
-              </Text>
-            </View>
-            <Button
-              label="Conserver mon relevé et réessayer"
-              icon="sync"
-              action={() => {
-                void update(m.id, (old) =>
-                  old.transfer === "En conflit"
-                    ? {
-                        ...old,
-                        revision: old.revision + 1,
-                        submission: old.id + "-r" + (old.revision + 1),
-                        transfer: "En attente",
-                      }
-                    : old,
-                );
-                root("queue");
-              }}
-            />
-            <Button secondary label="Décider plus tard" action={back} />
-          </>
-        );
+        return <Outbox missions={missions} open={openMission} portal={portal} />;
       case "profile":
         return (
           <>
-            <Title
-              over="PROFIL DE DÉMONSTRATION"
-              title="Salma El Idrissi"
-              sub="Inspectrice terrain"
-            />
+            <Title title="Profil" />
             <View style={[s.card, s.inner]}>
-              <Field label="Site affecté" value={site} />
-              <Field label="Langue" value="Français" />
-              <Field label="Session" value="Données d’exemple" />
+              {profile.name && <Field label="Nom" value={profile.name} />}
+              <Field label="E-mail" value={profile.email} />
+              <Field label="Session" value="Accès local" />
             </View>
-            <Info text="Vos photos, positions GPS et observations sont conservées sur cet appareil. Les missions et les retours du superviseur proviennent du jeu de démonstration." />
-            <Button
-              secondary
-              label="Revoir l’accueil"
-              action={() => go("welcome")}
-            />
-            <Button
-              secondary
-              label="Réinitialiser la démo"
-              icon="sync"
-              action={() => go("reset")}
-            />
+            <Info text="Le carnet et ses inspections sont conservés sur cet appareil." />
+            <Entry title="Synchronisation" sub={portal.siteName || "Envois et liaison au portail"}
+              icon="sync" action={()=>root("queue")} />
+            {connectField && <Button secondary icon="book" label="Mode terrain connecté" action={connectField}/>}
+            {!!sessionIssue && <Info icon="alert" text={sessionIssue} />}
+            <Button secondary label="Se déconnecter" icon="back" action={signOut} disabled={signingOut} />
           </>
         );
-      case "welcome":
-        return (
-          <>
-            <Title
-              over="INFRAGUARD TERRAIN"
-              title="Votre carnet d’inspection"
-              sub="Ouvrez la session de démonstration de Salma El Idrissi pour parcourir ses missions."
-            />
-            <View style={s.card}>
-              <Plate m={missions[0]} />
-            </View>
-            <Button
-              label="Entrer dans la démo"
-              action={() => root("missions")}
-            />
-          </>
-        );
-      case "reset":
-        return (
-          <>
-            <Title
-              over="DONNÉES D’EXEMPLE"
-              title="Recommencer la visite ?"
-              sub="Les observations, les photos ajoutées et les positions GPS seront effacées de ce carnet. Les missions d’exemple seront restaurées."
-            />
-            <Button
-              label="Recommencer la démo"
-              action={() => {
-                void change(initialMissions);
-                setSearch("");
-                setOnline(false);
-                setReportFilter("Tous");
-                root("missions");
-              }}
-            />
-            <Button secondary label="Garder mes saisies" action={back} />
-          </>
-        );
+      default:
+        return mission ? missionContent(mission) : unavailable();
     }
   }
   return (
-    <View style={styles.desk}>
+    <View style={[styles.desk, hidden && {display:"none"}]}>
       <SafeAreaView style={styles.page}>
         <StatusBar style="dark" />
+
         <KeyboardAvoidingView
           style={{ flex: 1 }}
           behavior={Platform.OS === "ios" ? "padding" : undefined}
         >
           <View style={styles.header}>
             {isRoot ? (
-              <View style={s.row}>
+              <View style={[s.row, s.grow]}>
                 <Brand />
-                <View>
-                  <Text style={styles.wordmark}>InfraGuard</Text>
-                  <Micro color={p.rust}>TERRAIN</Micro>
-                </View>
+                <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.wordmark, s.grow]}>InfraGuard</Text>
               </View>
             ) : (
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Retour"
-                style={[s.row, s.hit]}
+                style={({ pressed }) => [s.row, s.hit, pressed && { opacity: 0.5 }]}
                 onPress={back}
               >
-                <Icon name="back" />
-                <Text style={s.bold}>Retour</Text>
+                <Icon name="chevronBack" color={p.blue} size={21} />
+                <Text style={styles.back}>Retour</Text>
               </Pressable>
             )}
             <View style={s.row}>
-              <Pressable
+              <SyncStatus portal={portal} pending={pending} storageIssue={storageIssue} open={()=>root("queue")}/>
+              <Pressable disabled={screen==="profile"}
                 accessibilityRole="button"
-                accessibilityLabel="Envois du carnet local"
-                onPress={() => root("queue")}
-                style={[s.row, s.hit, { gap: 4 }]}
-              >
-                <Icon name="book" size={14} color={p.quiet} />
-                <Text style={{ fontSize: 11, color: p.quiet }}>
-                  Carnet local
-                </Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Profil de Salma"
+                accessibilityLabel="Ouvrir le profil"
                 onPress={() => go("profile")}
-                style={styles.avatar}
+                style={({ pressed }) => [styles.avatar, pressed && { opacity: 0.6 }]}
               >
-                <Text style={[s.mono, { color: p.ink, fontSize: 12 }]}>SE</Text>
+                <Text style={styles.avatarText}>{initials}</Text>
               </Pressable>
             </View>
           </View>
-          <ScrollView
-            ref={scroll}
-            keyboardShouldPersistTaps="handled"
-            contentContainerStyle={styles.content}
-          >
-            {storageIssue && (
-              <View style={s.section}>
-                <Info
-                  icon="alert"
-                  text={
-                    ready
-                      ? "Écriture locale impossible. Gardez le carnet ouvert et réessayez pour conserver vos modifications."
-                      : "Le carnet enregistré ne peut pas être ouvert."
-                  }
-                />
-                <Button
-                  secondary
-                  label="Réessayer le stockage"
-                  action={retry}
-                />
-              </View>
-            )}
-            {ready
-              ? sectionContent()
-              : !storageIssue && (
-                  <Text style={s.sub}>Chargement du carnet…</Text>
-                )}
-          </ScrollView>
-          <View style={styles.nav}>
-            {tabs.map((t) => {
-              const active = stack[0].screen === t.screen;
-              return (
-                <Pressable
-                  key={t.screen}
-                  accessibilityRole="tab"
-                  accessibilityState={{ selected: active }}
-                  onPress={() => root(t.screen)}
-                  style={styles.navItem}
-                >
-                  <View
-                    style={[
-                      styles.navIcon,
-                      { backgroundColor: active ? p.peach : "transparent" },
-                    ]}
-                  >
-                    <Icon
-                      name={t.icon}
-                      color={active ? p.rust : p.quiet}
-                      size={21}
+          <View style={styles.viewport}>
+            <ScreenTransition
+              key={`${stack.length}/${screen}/${current.id}/${current.index}`}
+              direction={direction}
+              reduced={reducedMotion}
+            >
+              <ScrollView
+                ref={scroll}
+                keyboardShouldPersistTaps="handled"
+                keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
+                contentContainerStyle={styles.content}
+              >
+                {storageIssue && (
+                  <View style={s.section}>
+                    <Info
+                      icon="alert"
+                      text={
+                        ready
+                          ? "Écriture locale impossible. Gardez le carnet ouvert et réessayez pour conserver vos modifications."
+                          : "Le carnet enregistré ne peut pas être ouvert."
+                      }
                     />
+                    <Button secondary label="Réessayer le stockage" action={retry} />
                   </View>
-                  <Text
-                    style={{
-                      fontSize: 11,
-                      fontWeight: active ? "700" : "500",
-                      color: active ? p.rust : p.quiet,
-                    }}
-                  >
-                    {t.title}
-                    {t.screen === "queue" && queued.length
-                      ? " (" + queued.length + ")"
-                      : ""}
-                  </Text>
-                </Pressable>
-              );
-            })}
+                )}
+                {ready
+                  ? sectionContent()
+                  : !storageIssue && <Text style={s.sub}>Chargement du carnet…</Text>}
+              </ScrollView>
+            </ScreenTransition>
           </View>
+          {!keyboardVisible && (
+            <TabBar
+              active={stack[0].screen}
+              pending={pending.length}
+              reduced={reducedMotion}
+              onSelect={root}
+            />
+          )}
         </KeyboardAvoidingView>
       </SafeAreaView>
     </View>
   );
 }
 const styles = StyleSheet.create({
-  desk: { flex: 1, alignItems: "center", backgroundColor: "#e8e8df" },
-  page: { flex: 1, width: "100%", maxWidth: 488, backgroundColor: p.paper },
+  desk: { flex: 1, alignItems: "center", backgroundColor: "#e0e9eb" },
+  page: {
+    flex: 1,
+    width: "100%",
+    maxWidth: 520,
+    backgroundColor: p.paper,
+    boxShadow: "0px 0px 52px rgba(24, 45, 78, 0.10)",
+  },
+  viewport: { flex: 1, overflow: "hidden" },
   header: {
-    paddingHorizontal: 19,
+    paddingHorizontal: 16,
     minHeight: 64,
+    backgroundColor: p.white,
+    borderBottomWidth: 1,
+    borderColor: p.line,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    borderBottomWidth: 1,
-    borderColor: p.line,
-    backgroundColor: p.white,
+    gap: 6,
   },
   wordmark: {
-    fontFamily: "BarlowBold",
-    fontSize: 24,
-    lineHeight: 26,
+    fontSize: 18,
+    fontWeight: "800",
+    letterSpacing: -0.7,
     color: p.ink,
   },
+  back: { fontSize: 17, color: p.blue, fontWeight: "600" },
   avatar: {
     width: 44,
     height: 44,
     alignItems: "center",
     justifyContent: "center",
     borderRadius: 24,
-    backgroundColor: "#ede8d7",
-    borderWidth: 1,
-    borderColor: p.line,
+    backgroundColor: p.tint,
   },
-  content: { padding: 20, paddingBottom: 32, gap: 22 },
+  avatarText: { color: p.blue, fontSize: 13, fontWeight: "700" },
+  content: { padding: 18, paddingTop: 20, paddingBottom: 22, gap: 18 },
   search: {
-    minHeight: 46,
-    paddingHorizontal: 12,
-    borderWidth: 1,
-    borderRadius: 7,
-    borderColor: p.line,
-    backgroundColor: p.white,
+    minHeight: 48,
+    paddingLeft: 13,
+    borderRadius: 15,
+    backgroundColor: p.gray,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 9,
   },
+  searchInput: { minHeight: 46, paddingRight: 10, fontSize: 16 },
+  clearSearch: { minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" },
   ruled: { borderBottomWidth: 1, borderColor: p.line },
   wrap: { flexDirection: "row", flexWrap: "wrap", gap: 7 },
   input: {
@@ -973,7 +925,7 @@ const styles = StyleSheet.create({
     padding: 13,
     borderWidth: 1,
     borderColor: p.line,
-    borderRadius: 8,
+    borderRadius: 16,
     minHeight: 100,
     textAlignVertical: "top",
   },
@@ -984,25 +936,5 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     backgroundColor: p.mint,
     borderRadius: 35,
-  },
-  nav: {
-    flexDirection: "row",
-    borderTopWidth: 1,
-    borderColor: p.line,
-    backgroundColor: p.white,
-  },
-  navItem: {
-    flex: 1,
-    minHeight: 64,
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 2,
-  },
-  navIcon: {
-    width: 43,
-    height: 28,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: 8,
   },
 });

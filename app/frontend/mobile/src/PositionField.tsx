@@ -15,7 +15,7 @@ export function positionLabel(p: Position) {
       ? "précision indisponible"
       : "± " + Math.round(p.accuracy) + " m";
   return [
-    p.sample ? "GPS d’exemple" : "GPS",
+    "GPS",
     coord(p.latitude) + "°, " + coord(p.longitude) + "°",
     accuracy,
   ].join(" · ");

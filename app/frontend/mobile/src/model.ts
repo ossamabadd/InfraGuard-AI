@@ -1,3 +1,4 @@
+import type { PortalTarget } from "./portalSync";
 export type Kind = "footing" | "frame" | "cabinet";
 export type Answer = "Conforme" | "Défaut" | "Sans objet";
 export type Stage =
@@ -53,14 +54,14 @@ export type Mission = {
   prepared: boolean;
   kit?: { version: string; history: PastInspection[] };
   submission?: string;
+  dossierFile?: boolean;
+  destination?: PortalTarget;
+  portalReceipt?: string;
+  syncedAt?: number;
+  destinationName?: string;
+  uploadIssue?: string;
 };
 export type PastInspection = { date: string; author: string; note: string };
-export const site = "Centrale solaire Atlas";
-const originalDates: Record<string, string> = {
-  "023": "2026-11-15",
-  "024": "2026-11-16",
-  "025": "2026-11-18",
-};
 const prompts: Record<Kind, [string, string][]> = {
   footing: [
     [
@@ -97,163 +98,82 @@ const prompts: Record<Kind, [string, string][]> = {
     ["Fixations du coffret", "Examiner les attaches et les appuis visibles."],
   ],
 };
-const footingHistory = [
-  {
-    date: "05 novembre 2026",
-    short: "05 NOV.",
-    author: "Salma El Idrissi",
-    note: "Contrôles conformes. Aucune intervention demandée.",
-  },
-  {
-    date: "22 octobre 2026",
-    short: "22 OCT.",
-    author: "Yassine Amrani",
-    note: "Dépoussiérage des repères effectué lors de la visite.",
-  },
-  {
-    date: "08 octobre 2026",
-    short: "08 OCT.",
-    author: "Salma El Idrissi",
-    note: "Équipement accessible et en bon état apparent.",
-  },
-];
-export function fieldKit(kind: Kind): NonNullable<Mission["kit"]> {
-  const notes = {
-    frame: [
-      "Assemblages contrôlés, fixations en place.",
-      "Aucune déformation visible des traverses.",
-      "Protection de surface vérifiée.",
-    ],
-    cabinet: [
-      "Étiquetage vérifié et porte en bon état.",
-      "Fixations et joints contrôlés.",
-    ],
-  };
-  const history =
-    kind === "footing"
-      ? footingHistory
-      : notes[kind].map((note, i) => ({ ...footingHistory[i], note }));
-  return { version: "2.1", history: history.slice(0, 3) };
-}
-function samplePhoto(id: string, marks: Mark[]): Photo {
-  return { id, file: null, width: 1672, height: 941, marks, received: false };
-}
-const samplePosition: Position = {
-  latitude: 30.99,
-  longitude: -6.86,
-  accuracy: 5,
-  timestamp: Date.UTC(2026, 10, 18, 10),
-  sample: true,
+export const equipmentTypes: Record<Kind, string> = {
+  footing: "Fondation",
+  frame: "Structure",
+  cabinet: "Coffret",
 };
-function makeMission(
-  id: string,
-  code: string,
-  title: string,
-  zone: string,
-  kind: Kind,
-  time: string,
-  stage: Stage,
-  transfer: Transfer,
+
+export function fieldKit(): NonNullable<Mission["kit"]> {
+  return { version: "2.1", history: [] };
+}
+
+export function createMission(
+  input: Pick<Mission, "title" | "code" | "zone" | "kind">,
+  now = new Date(),
 ): Mission {
-  const controls = prompts[kind].map(([title, prompt], i): Control => ({
-    title,
-    prompt,
-    note: "",
-    photos: [],
-    answer:
-      stage === "Affectée" || (stage === "En cours" && i > 0)
-        ? undefined
-        : "Conforme",
-  }));
   return {
-    id,
-    code,
-    title,
-    zone,
-    kind,
-    time,
-    plannedDate: originalDates[id] ?? "2026-11-19",
-    stage,
-    transfer,
-    controls,
+    ...input,
+    id: now.getTime().toString(36) + "-" + Math.random().toString(36).slice(2, 8),
+    time: now.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }),
+    plannedDate: [now.getFullYear(), now.getMonth() + 1, now.getDate()]
+      .map((part) => String(part).padStart(2, "0"))
+      .join("-"),
+    stage: "Affectée",
+    transfer: "À jour",
+    controls: prompts[input.kind].map(([title, prompt]) => ({ title, prompt, note: "", photos: [] })),
     revision: 1,
-    prepared: id !== "028",
-    kit: id !== "028" ? fieldKit(kind) : undefined,
+    prepared: true,
+    kit: fieldKit(),
   };
 }
-export function initialMissions(): Mission[] {
-  const queued = makeMission(
-    "025",
-    "FND-03",
-    "Massif nord",
-    "Zone A · Rangée 03",
-    "footing",
-    "18 nov.",
-    "Terminée localement",
-    "En attente",
-  );
-  queued.controls[1] = {
-    ...queued.controls[1],
-    answer: "Défaut",
-    note: "Fissure oblique sur la face avant du massif.",
-    photos: [samplePhoto("025-1-sample", [{ x: 0.58, y: 0.68 }])],
-    position: samplePosition,
-  };
-  queued.submission = "025-r1";
-  return [
-    makeMission(
-      "026",
-      "FND-04",
-      "Massif de fondation",
-      "Zone A · Rangée 04",
-      "footing",
-      "08:30",
-      "En cours",
-      "À jour",
-    ),
-    makeMission(
-      "027",
-      "STR-12",
-      "Structure porteuse",
-      "Zone B · Rangée 12",
-      "frame",
-      "10:15",
-      "Affectée",
-      "À jour",
-    ),
-    makeMission(
-      "028",
-      "CBT-03",
-      "Coffret de jonction",
-      "Zone C · Poste 03",
-      "cabinet",
-      "14:00",
-      "Affectée",
-      "À jour",
-    ),
-    makeMission(
-      "024",
-      "FND-02",
-      "Fondation ouest",
-      "Zone A · Rangée 02",
-      "footing",
-      "16 nov.",
-      "À corriger",
-      "Synchronisé",
-    ),
-    makeMission(
-      "023",
-      "STR-08",
-      "Support de modules",
-      "Zone B · Rangée 08",
-      "frame",
-      "15 nov.",
-      "Approuvée",
-      "Synchronisé",
-    ),
-    queued,
-  ];
+
+const retiredDemoCodes: Record<string, string> = {
+  "023": "STR-08",
+  "024": "FND-02",
+  "025": "FND-03",
+  "026": "FND-04",
+  "027": "STR-12",
+  "028": "CBT-03",
+};
+
+function removeDemoData(mission: Mission): Mission[] {
+  if (retiredDemoCodes[mission.id] !== mission.code) return [mission];
+
+  let edited = false;
+  const controls = mission.controls.map((control, index): Control => {
+    const originalAnswer =
+      mission.id === "025" && index === 1 ? "Défaut" :
+      mission.id === "023" || mission.id === "024" || mission.id === "025" ||
+      (mission.id === "026" && index === 0) ? "Conforme" : undefined;
+    const note = mission.id === "025" && index === 1 &&
+      control.note === "Fissure oblique sur la face avant du massif." ? "" : control.note;
+    const photos = control.photos.map((photo) => ({ ...photo, received: false }));
+    const hasEvidence = Boolean(note.trim() || photos.length || control.position);
+    const answerChanged = Boolean(control.answer && control.answer !== originalAnswer);
+    edited ||= hasEvidence || answerChanged;
+    return {
+      ...control,
+      note,
+      photos,
+      answer: hasEvidence || answerChanged ? control.answer : undefined,
+    };
+  });
+
+  if (!edited) return [];
+  return [{
+    ...mission,
+    // Mark the migration so later opens keep user edits exactly as saved.
+    id: "local-" + mission.id,
+    controls,
+    kit: fieldKit(),
+    prepared: true,
+    stage: "En cours",
+    transfer: "À jour",
+    submission: undefined,
+  }];
 }
+
 export function complete(c: Control) {
   return (
     !!c.answer &&
@@ -267,11 +187,11 @@ export function editable(m: Mission) {
   return m.stage === "Affectée" || m.stage === "En cours";
 }
 
-// Preserve observations from the original single-photo walkthrough.
+// Migrate saved inspections without restoring example-only attachments.
 export function restoreMissions(raw: unknown): Mission[] {
-  if (!Array.isArray(raw) || !raw.length) throw Error("Carnet illisible");
+  if (!Array.isArray(raw)) throw Error("Carnet illisible");
   const ids = new Set<string>();
-  return raw.map((m) => {
+  return raw.flatMap((m) => {
     if (
       !m ||
       typeof m.id !== "string" ||
@@ -283,44 +203,29 @@ export function restoreMissions(raw: unknown): Mission[] {
       throw Error("Mission illisible");
     }
     ids.add(m.id);
-    const controls = m.controls.map(
-      (
-        c: Control & { photo?: boolean; marks?: Mark[]; gps?: boolean },
-        i: number,
-      ) => {
-        if (typeof c.title !== "string" || typeof c.note !== "string")
-          throw Error("Contrôle illisible");
-        return {
-          title: c.title,
-          prompt: c.prompt,
-          answer: c.answer,
-          note: c.note,
-          photos:
-            c.photos ??
-            (c.photo
-              ? [
-                  {
-                    ...samplePhoto(m.id + "-" + i + "-sample", c.marks ?? []),
-                    received: m.transfer === "Synchronisé",
-                  },
-                ]
-              : []),
-          position: c.position ?? (c.gps ? samplePosition : undefined),
-        };
-      },
-    );
-    return {
+    const controls = m.controls.map((c: Control) => {
+      if (typeof c.title !== "string" || typeof c.note !== "string")
+        throw Error("Contrôle illisible");
+      return {
+        title: c.title,
+        prompt: c.prompt,
+        answer: c.answer,
+        note: c.note,
+        photos: (c.photos ?? []).filter((photo) => photo.file),
+        position: c.position?.sample ? undefined : c.position,
+      };
+    });
+    return removeDemoData({
       ...m,
       controls,
-      plannedDate: m.plannedDate ?? originalDates[m.id] ?? "2026-11-19",
-      kit: m.prepared ? (m.kit ?? fieldKit(m.kind)) : undefined,
-      transfer: m.transfer === "En transfert" ? "En échec" : m.transfer,
+      kit: m.prepared ? (m.kit ?? fieldKit()) : undefined,
+      transfer: m.transfer === "En transfert" ? "En attente" : m.transfer,
       submission:
         m.submission ??
         (m.stage === "Terminée localement"
           ? m.id + "-r" + m.revision
           : undefined),
-    };
+    });
   });
 }
 export function enqueue(m: Mission): Mission {
@@ -330,33 +235,5 @@ export function enqueue(m: Mission): Mission {
     stage: "Terminée localement",
     transfer: "En attente",
     submission: m.id + "-r" + m.revision,
-  };
-}
-// One checkpoint per media receipt. Only a subsequent dossier receipt closes the outbox entry.
-export function acknowledgeDemoStep(m: Mission): Mission {
-  if (
-    m.stage !== "Terminée localement" ||
-    m.transfer !== "En transfert" ||
-    !m.submission
-  )
-    return m;
-  const next = m.controls
-    .flatMap((c) => c.photos)
-    .find((photo) => !photo.received);
-  if (!next)
-    return {
-      ...m,
-      stage: "En validation",
-      transfer: "Synchronisé",
-      revision: m.revision + 1,
-    };
-  return {
-    ...m,
-    controls: m.controls.map((c) => ({
-      ...c,
-      photos: c.photos.map((photo) =>
-        photo.id === next.id ? { ...photo, received: true } : photo,
-      ),
-    })),
   };
 }

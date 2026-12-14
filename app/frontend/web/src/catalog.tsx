@@ -6,13 +6,13 @@ type Site={id:string;name:string;region:string};
 type Zone={id:string;name:string};
 type Equipment={id:string;zoneId:string;parentId:string|null;code:string;name:string;type:string;latitude:number|null;longitude:number|null};
 type SiteRole="INSPECTOR"|"SUPERVISOR"|"TECHNICIAN";
-type Access={subject:string;role:SiteRole};
-type Detail={zones:Zone[];equipment:Equipment[];access:Access[]};
+type Access={subject:string;role:SiteRole;displayName?:string};
+type Detail={zones:Zone[];equipment:Equipment[]};
 type Checklist={id:string;name:string;version:number};
 type Item={code:string;label:string;required:boolean;photoRequired:boolean};
 type Entry=Item & {key:number};
-const root="/admin/catalog";
-const roles={INSPECTOR:"Inspecteur",SUPERVISOR:"Superviseur",TECHNICIAN:"Technicien"} as const;
+const root="/catalog";
+const roles={TECHNICIAN:"Technicien",SUPERVISOR:"Responsable technique",INSPECTOR:"Inspection seule (ancien rôle)"} as const;
 const uuid="[0-9A-Fa-f]{8}\\x2d[0-9A-Fa-f]{4}\\x2d[0-9A-Fa-f]{4}\\x2d[0-9A-Fa-f]{4}\\x2d[0-9A-Fa-f]{12}";
 const val=(form:FormData,key:string)=>String(form.get(key)??"").trim();
 const num=(form:FormData,key:string)=>val(form,key)===""?null:Number(val(form,key));
@@ -35,7 +35,7 @@ function Editor({label,button,children,save}:{label:string;button:string;childre
   return <form method="post" aria-labelledby={id} onSubmit={submit} className="grid gap-3" aria-busy={busy}>
     <h3 id={id} className="font-semibold">{label}</h3>{children}
     <button type="submit" className="action min-h-12 justify-self-start" disabled={busy}>{button}</button>
-    {issue&&<p role="alert" className="text-sm text-red-200">{issue}</p>}
+    {issue&&<p role="alert" className="text-sm text-red-800">{issue}</p>}
     <p role="status" className="meta empty:hidden">{done}</p>
   </form>;
 }
@@ -52,12 +52,12 @@ export function CatalogAdmin() {
   },[]);
   const selected=lists.find(c=>c.id===list);
   return <section aria-labelledby="catalog-title" className="grid gap-4">
-    <div><h2 id="catalog-title" className="text-2xl font-semibold">Administration du référentiel</h2>
-      <p className="meta">Les champs marqués * sont obligatoires. Les comptes et rôles de realm restent gérés dans Keycloak.</p></div>
-    {issue&&<p role="alert" className="text-red-200">{issue}</p>}
+    <div><h2 id="catalog-title" className="sr-only">Référentiel</h2>
+      <p className="meta">Organisez les sites, les équipements et les versions des checklists. Les champs marqués * sont obligatoires.</p></div>
+    {issue&&<p role="alert" className="text-red-800">{issue}</p>}
     <div className="grid items-start gap-4 lg:grid-cols-2">
       <section className="panel grid gap-5" aria-labelledby="sites-heading">
-        <h3 id="sites-heading" className="text-xl font-semibold">Sites et habilitations</h3>
+        <h3 id="sites-heading" className="text-xl font-semibold">Sites et équipements</h3>
         <Editor label="Nouveau site" button="Créer le site" save={async f=>{
           const created=await post<Site>("/sites",{name:val(f,"name"),region:val(f,"region")});
           setSites(s=>[...s,created].sort((a,b)=>a.name.localeCompare(b.name)));setSite(created.id);
@@ -86,15 +86,14 @@ export function CatalogAdmin() {
 function SiteAdmin({id}:{id:string}) {
   const path="/sites/"+id;
   const [data,setData]=useState<Detail|null>(null),[issue,setIssue]=useState(""),[zoneId,setZone]=useState("");
-  const [revoke,setRevoke]=useState<Access|null>(null),[busy,setBusy]=useState(false);
   useEffect(()=>{
     const controller=new AbortController();
     read<Detail>(path,controller.signal).then(v=>{if(!controller.signal.aborted)setData(v);})
       .catch(e=>{if(!controller.signal.aborted)setIssue(error(e));});
     return ()=>controller.abort();
   },[path]);
-  return <div className="grid gap-5 border-t border-white/10 pt-4">
-    {issue&&<p role="alert" className="text-red-200">{issue}</p>}
+  return <div className="grid gap-5 border-t border-slate-200 pt-4">
+    {issue&&<p role="alert" className="text-red-800">{issue}</p>}
     {!data&&!issue&&<p role="status" className="meta">Chargement du site…</p>}
     {data&&<>
       <Editor label="Ajouter une zone" button="Créer la zone" save={async f=>{
@@ -125,26 +124,79 @@ function SiteAdmin({id}:{id:string}) {
       <div><p className="meta">Équipements enregistrés : {data.equipment.length}</p>
         <ul className="mt-2 grid gap-1">{data.equipment.map(e=><li key={e.id}>{e.code} · {e.name} <span className="meta">({data.zones.find(z=>z.id===e.zoneId)?.name})</span></li>)}</ul>
       </div>
+    </>}
+  </div>;
+}
+
+export function AccessAdmin() {
+  const {VITE_KEYCLOAK_URL:url, VITE_KEYCLOAK_REALM:realm}=import.meta.env;
+  const consoleUrl=url.replace(/\/+$/,"")+"/admin/"+encodeURIComponent(realm)+"/console/#/"+encodeURIComponent(realm)+"/users";
+  const [sites,setSites]=useState<Site[]>();
+  const [site,setSite]=useState(""), [issue,setIssue]=useState("");
+  useEffect(()=>{
+    const controller=new AbortController();
+    request<Site[]>("/admin/catalog/sites",{signal:controller.signal}).then(data=>{
+      if(!controller.signal.aborted){setSites(data);if(data.length===1)setSite(data[0].id);}
+    }).catch(e=>{if(!controller.signal.aborted)setIssue(error(e));});
+    return ()=>controller.abort();
+  },[]);
+  return <div className="grid items-start gap-5 lg:grid-cols-[1fr_1.4fr]">
+    <section className="panel grid gap-4">
+      <h2>Comptes utilisateurs</h2>
+      <p className="meta">Créez ou désactivez les comptes et attribuez leurs rôles dans la console Keycloak de votre organisation.</p>
+      <a className="action justify-self-start" href={consoleUrl} target="_blank" rel="noopener noreferrer">Gérer les comptes dans Keycloak ↗</a>
+      <p className="meta">Un droit d’administration Keycloak est nécessaire. Revenez ici pour affecter les accès aux sites.</p>
+    </section>
+    <section className="panel grid gap-4">
+      <h2>Habilitations par site</h2>
+      {issue&&<p className="callout warning" role="alert">{issue}</p>}
+      {sites?.length===0?<p className="meta">Aucun site à administrer pour ce compte.</p>:
+        <label>Site à administrer<select className="field" value={site} onChange={e=>setSite(e.target.value)}>
+          <option value="">{sites?"Choisir un site":"Chargement…"}</option>
+          {sites?.map(s=><option key={s.id} value={s.id}>{s.name} · {s.region}</option>)}
+        </select></label>}
+      {site&&<Permissions key={site} site={site}/>}
+    </section>
+  </div>;
+}
+
+function Permissions({site}:{site:string}) {
+  const path="/admin/catalog/sites/"+site;
+  const [revoke,setRevoke]=useState<Access|null>(null),[busy,setBusy]=useState(false);
+  const [data,setData]=useState<{access:Access[]}>();
+  const [issue,setIssue]=useState("");
+  useEffect(()=>{
+    const controller=new AbortController();
+    request<{access:Access[]}>(path,{signal:controller.signal}).then(v=>{if(!controller.signal.aborted)setData(v);})
+      .catch(e=>{if(!controller.signal.aborted)setIssue(error(e));});
+    return ()=>controller.abort();
+  },[path]);
+  return <div className="grid gap-4">
+    {issue&&<p role="alert" className="callout warning">{issue}</p>}
+    {data&&<>
       <Editor label="Attribuer un accès au site" button="Attribuer l’accès" save={async f=>{
         const subject=val(f,"subject").toLowerCase(),role=val(f,"role") as SiteRole;
-        await request(root+path+"/access/"+subject+"/"+role,{method:"PUT"});
-        setData(old=>old&&!old.access.some(x=>x.role===role&&x.subject===subject)?{...old,access:[...old.access,{role,subject}]}:old);
+        const displayName=val(f,"displayName");
+        await request(path+"/access/"+subject+"/"+role,{method:"PUT",body:JSON.stringify({displayName})});
+        setData(await request<{access:Access[]}>(path));
       }}>
         <Field label="Identifiant UUID du compte Keycloak" name="subject" required pattern={uuid} autoCapitalize="none" spellCheck={false}/>
+        <Field label="Nom affiché pour les affectations" name="displayName" maxLength={120} placeholder="Facultatif"/>
         <fieldset className="grid gap-1"><legend>Rôle du site *</legend>
-          {Object.entries(roles).map(([role,label])=><label key={role} className="flex min-h-10 items-center gap-2">
+          {Object.entries(roles).filter(([role])=>role!=="INSPECTOR").map(([role,label])=><label key={role} className="flex min-h-10 items-center gap-2">
             <input type="radio" name="role" value={role} required/>{label}</label>)}
         </fieldset>
       </Editor>
-      <ul aria-label="Accès au site" className="grid gap-2">{data.access.map(a=><li key={a.subject+a.role} className="rounded-xl border border-white/10 p-3">
+      <ul aria-label="Accès au site" className="grid gap-2">{data.access.map(a=><li key={a.subject+a.role} className="rounded-xl border border-slate-200 p-3">
+        {a.displayName&&<p className="font-semibold">{a.displayName}</p>}
         <p>{roles[a.role]}</p><p className="meta break-all">{a.subject}</p>
         <button type="button" className="subtle mt-2 min-h-12" disabled={busy} onClick={()=>setRevoke(a)}>Retirer cet accès</button>
       </li>)}</ul>
       {revoke&&<div className="grid gap-2 rounded-xl border border-red-200/40 p-3" role="group" aria-label="Confirmation de retrait">
-        <p>Retirer l’accès {roles[revoke.role]} à <span className="break-all">{revoke.subject}</span> ?</p>
+        <p>Retirer l’accès {roles[revoke.role]} à <span className="break-all">{revoke.displayName||revoke.subject}</span> ?</p>
         <div className="flex flex-wrap gap-2"><button type="button" className="action min-h-12" disabled={busy} onClick={async()=>{
           setBusy(true);setIssue("");
-          try {await request(root+path+"/access/"+revoke.subject+"/"+revoke.role,{method:"DELETE"});
+          try {await request(path+"/access/"+revoke.subject+"/"+revoke.role,{method:"DELETE"});
             setData(old=>old?{...old,access:old.access.filter(x=>x.role!==revoke.role||x.subject!==revoke.subject)}:old);setRevoke(null);
           }catch(e){setIssue(error(e));}finally{setBusy(false);}
         }}>Confirmer le retrait</button><button type="button" disabled={busy} className="subtle min-h-12" onClick={()=>setRevoke(null)}>Annuler</button></div>
@@ -165,7 +217,7 @@ function ChecklistAdmin({checklist,saved}:{checklist?:Checklist;saved:(v:Checkli
       .catch(e=>{if(!controller.signal.aborted)setIssue(error(e));});
     return ()=>controller.abort();
   },[checklist]);
-  if(!items)return issue?<p role="alert" className="text-red-200">{issue}</p>:<p role="status" className="meta">Chargement des contrôles…</p>;
+  if(!items)return issue?<p role="alert" className="text-red-800">{issue}</p>:<p role="status" className="meta">Chargement des contrôles…</p>;
   const change=(key:number,change:Partial<Item>)=>setItems(old=>old?.map(i=>i.key===key?{...i,...change}:i)??null);
   return <Editor label={checklist?"Préparer la version "+(checklist.version+1):"Nouvelle checklist"} button="Publier la version" save={async f=>{
     const body=items.map(({code,label,required,photoRequired})=>({code:code.trim(),label:label.trim(),required,photoRequired}));
@@ -174,7 +226,7 @@ function ChecklistAdmin({checklist,saved}:{checklist?:Checklist;saved:(v:Checkli
       :await post<Checklist>("/checklists",{name:val(f,"name"),items:body}));
   }}>
     {!checklist&&<Field label="Nom de la checklist" name="name" maxLength={160} required/>}
-    {items.map((i,index)=><fieldset key={i.key} className="grid gap-2 rounded-xl border border-white/15 p-3">
+    {items.map((i,index)=><fieldset key={i.key} className="grid gap-2 rounded-xl border border-slate-200 p-3">
       <legend className="px-1">Contrôle {index+1}</legend>
       <Field label="Code du contrôle" name={"code"+i.key} required maxLength={64} spellCheck={false} value={i.code} onChange={e=>change(i.key,{code:e.target.value})}/>
       <Field label="Libellé du contrôle" name={"label"+i.key} required maxLength={300} value={i.label} onChange={e=>change(i.key,{label:e.target.value})}/>

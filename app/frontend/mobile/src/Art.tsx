@@ -12,13 +12,20 @@ import Svg, {
 import type { Kind } from "./model";
 
 const paths = {
+  wifi: "M2 8a16 16 0 0 1 20 0M5 12a11 11 0 0 1 14 0m-11 4a6 6 0 0 1 8 0m-4 3h.01",
+  signal: "M4 20v-3h2v3zM9 20v-7h2v7zm5 0V9h2v11zm5 0V5h2v15z",
   remove: "M5 7h14 M9 7V4h6v3 M7 7l1 13h8l1-13 M10 10v7m4-7v7",
   book: "M4 4h15v16H4z M8 4v16 M11 9h5 M11 12h4",
   files: "M3 7h7l2 2h9v11H3z M5 4h6l2 2h6",
   sync: "M4 10a8 8 0 0 1 14-4l2 2 M20 3v5h-5 M20 14a8 8 0 0 1-14 4l-2-2 M4 21v-5h5",
   arrow: "M4 12h15 M13 6l6 6-6 6",
   back: "M20 12H5 M11 6l-6 6 6 6",
+  chevronBack: "m15 5-7 7 7 7",
   next: "m9 5 7 7-7 7",
+  close: "m6 6 12 12 M18 6 6 18",
+  search: "M16 10a6 6 0 1 1-12 0 6 6 0 0 1 12 0z M14.5 14.5 20 20",
+  mail: "M4 6h16v12H4z M4 7l8 6 8-6",
+  person: "M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0z M4 20v-1a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v1",
   pin: "M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0z M14 10a2 2 0 1 0-4 0 2 2 0 1 0 4 0z",
   clock: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0z M12 7v5l3 2",
   check: "m4 12 5 5L20 6",
@@ -40,7 +47,7 @@ export type IconName = keyof typeof paths;
 export function Icon({
   name,
   size = 20,
-  color = "#183044",
+  color = "#193447",
 }: {
   name: IconName;
   size?: number;
@@ -61,13 +68,13 @@ export function Icon({
 }
 export function Brand() {
   return (
-    <Svg width={31} height={34} viewBox="0 0 31 34">
+    <Svg width={30} height={33} viewBox="0 0 31 34">
       <Path
         d="M2 6 15.5 1 29 6v11c0 7-9 13-13.5 16C11 30 2 24 2 17Z"
-        fill="#193247"
+        fill="#193447"
       />
-      <Path d="m7 20 7.8-12 2.8 4.3-5.5 8Z" fill="#FA713A" />
-      <Path d="m14 20 5.6-7.8L25 20Z" fill="#FFF9ED" />
+      <Path d="m7 20 7.8-12 2.8 4.3-5.5 8Z" fill="#ff783c" />
+      <Path d="m14 20 5.6-7.8L25 20Z" fill="#fff" />
     </Svg>
   );
 }
@@ -158,7 +165,7 @@ export function Drawing({
           height="12"
           patternUnits="userSpaceOnUse"
         >
-          <Path d="M12 0H0v12" fill="none" stroke="#c4c4ac" strokeWidth={0.6} />
+          <Path d="M12 0H0v12" fill="none" stroke="#b6cdd1" strokeWidth={0.6} />
         </Pattern>
       </Defs>
       <Rect width="320" height="174" fill={`url(#${gridId})`} />
